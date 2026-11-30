@@ -944,7 +944,11 @@ void RouteFollow::_step(const Sensors& s, const WallFollow& wf) {
       if (endRule == RULE_COMBINED && _loc.hasMap()) {
         if (L.end == END_EFFORT) end = _eff >= kEffortEnd * L.effort;     // no GPS zone
         const bool byLandmark = end && _loc.looksLikeEnd();
-        if (byLandmark || _loc.dip()) { _nextLeg(s, byLandmark ? "landmark + scan" : "scan dip"); return; }
+        // 30.11. (log_075, ramp 3): tilted on the ramp (pitch 8 deg) the LiDAR sees the ramp surface; the end-scan match
+        // ended leg 6 1.4 m early, leg 7 started on the ramp and legs 7-8 missed the pole. No end-scan end while tilted -
+        // level again, the path match takes over and ends the leg at its path end (as in logs 069 / 070 / 073 / 074).
+        const bool tiltedNow = fabsf(s.pitchDeg() - _pitchStart) >= 5.0f;
+        if (!tiltedNow && (byLandmark || _loc.dip())) { _nextLeg(s, byLandmark ? "landmark + scan" : "scan dip"); return; }
         if (autoAdvance && _eff > lastResortFrac * L.effort + 2.0f) {   // last resort: end scan never matched
           _forced++;
           Serial.printf("[route] leg %u: end scan not matched after %.1f/%.1f effort -> next leg\n",
