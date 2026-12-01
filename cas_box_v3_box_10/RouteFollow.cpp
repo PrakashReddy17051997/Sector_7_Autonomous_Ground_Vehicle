@@ -177,20 +177,35 @@ float RouteFollow::_pathErrRad() const {
 // driven + aheadM. The base is set once per leg: from the previous curve leg (taught frame change), else from the
 // LiDAR pose (rover heading in this leg's frame), else from the leg ref.
 float RouteFollow::_curveYaw(const Sensors& s, float aheadM) {
-  if (_curveLeg != (int8_t)_i) {
+  // 01.12. (logs 069-076): the frame is fixed per leg ONCE, but not before a good LiDAR match was seen:
+  //  - first curve leg (7): LiDAR heading in the leg frame when the score is >= curveMinScore (log_075/076: the score
+  //    was 0 at the first step of the turn -> the leg ref was taken, ~7 deg off); else wait up to curveFixWaitM of
+  //    driving, then the leg ref
+  //  - next curve leg (8): LiDAR when the score is >= curveFixScore (069 0.90, 076 0.87), else the previous leg's frame
+  //    + the taught frame change + curveChainAdjDeg (LiDAR - chain was -3 / -5 / -6 / -7 deg in 073 / 069 / 070 / 076)
+  if (_curveLeg != (int8_t)_i) {   // new curve leg: the fallback frame
     const bool chain = _curveLeg >= 0 && _curveLeg == (int8_t)_i - 1 && _lpOn;
-    if (chain) {
-      _curveBase = _wrap(_curveBase + _lp.nextThOf(_i - 1) * RAD_TO_DEG);
-      Serial.printf("[route] leg %u: IMU curve, frame from leg %u (%+.1f deg)\n", (unsigned)(_i + 1), (unsigned)_i, _lp.nextThOf(_i - 1) * RAD_TO_DEG);
-    } else if (_lpOn && _lp.leg() == _i && _lp.score() >= curveMinScore) {
-      _curveBase = _wrap(routeYaw(s) - _lp.th() * RAD_TO_DEG);
-      Serial.printf("[route] leg %u: IMU curve, frame from the LiDAR (score %.2f, rover %+.1f deg in the leg)\n",
-                    (unsigned)(_i + 1), _lp.score(), _lp.th() * RAD_TO_DEG);
-    } else {
-      _curveBase = _cur().ref;
-      Serial.printf("[route] leg %u: IMU curve, no LiDAR lock - frame from the leg ref\n", (unsigned)(_i + 1));
-    }
+    _curveChain = chain;
+    _curveFallback = chain ? _wrap(_curveBase + _lp.nextThOf(_i - 1) * RAD_TO_DEG + curveChainAdjDeg) : _cur().ref;
+    _curveBase = _curveFallback;
+    _curveLocked = false;
     _curveLeg = (int8_t)_i;
+  }
+  if (!_curveLocked) {
+    const float need = _curveChain ? curveFixScore : curveMinScore;
+    if (_lpOn && _lp.leg() == _i && _lp.score() >= need) {
+      _curveBase = _wrap(routeYaw(s) - _lp.th() * RAD_TO_DEG);
+      _curveLocked = true;
+      Serial.printf("[route] leg %u: IMU curve, frame from the LiDAR (score %.2f, %+.1f deg vs the fallback)\n",
+                    (unsigned)(_i + 1), _lp.score(), _wrap(_curveBase - _curveFallback));
+    } else if (_curveDist() >= curveFixWaitM) {
+      _curveBase = _curveFallback;
+      _curveLocked = true;
+      Serial.printf("[route] leg %u: IMU curve, no good LiDAR match - frame from the %s\n", (unsigned)(_i + 1),
+                    _curveChain ? "previous leg" : "leg ref");
+    } else {
+      _curveBase = _curveFallback;   // provisional until a match or curveFixWaitM
+    }
   }
   const float sNow = _curveDist() + aheadM;
   return _wrap(_curveBase + (_lpOn && _lp.leg() == _i ? _lp.tangentAt(sNow) * RAD_TO_DEG : 0.0f));

@@ -149,7 +149,10 @@ public:
   // the taught frame change (no LiDAR). The leg ends at the taught path length. Obstacle stops / curve avoid,
   // ultrasonic and the SafetyGuard stay on. 0 = off.
   uint32_t imuCurveLegs = (1u << 6) | (1u << 7);   // legs 7 (ramp end -> before the pole) and 8 (arc to the K corner)
-  float curveLeadM = 0.2f, curveMinScore = 0.6f;   // lead small: distance from effort may run ahead (slip)
+  float curveLeadM = 0.2f, curveMinScore = 0.6f;
+  float curveFixScore = 0.85f;    // 01.12.: next curve leg takes the LiDAR frame only with a match this good
+  float curveChainAdjDeg = -5.0f; // 01.12.: chained frame correction (LiDAR - chain, logs 069/070/073/076)
+  float curveFixWaitM = 0.5f;     // 01.12.: wait this far for a good match, then the fallback frame   // lead small: distance from effort may run ahead (slip)
   bool onCurveLeg() const { return active() && ((imuCurveLegs >> _i) & 1u); }
   uint32_t turnTimeoutMs = 12000;  // TURN between legs: after this long drive the leg anyway (no hang)
   float noTurnAfterTimeoutEff = 1.5f;  // 06.11. (log_029 deadlock): after a turn time-out drive at least this
@@ -538,7 +541,8 @@ private:
   float _Ld = 1.0f, _ey = 0, _xteI = 0, _peF = 0;   // look-ahead (m), cross-track (m, + = left), integral (deg), filtered pursuit error
   bool _peInit = false;
   int8_t _curveLeg = -1;    // 27.11.: leg the curve base belongs to
-  int8_t _curveDriveLeg = -1; float _curveEff0 = 0;   // 27.11. (log_069): distance counted from the end of the leg's turn
+  int8_t _curveDriveLeg = -1; float _curveEff0 = 0;
+  bool _curveLocked = false, _curveChain = false; float _curveFallback = 0;   // 01.12.   // 27.11. (log_069): distance counted from the end of the leg's turn
   float _curveBase = 0;     // 27.11.: route yaw of that leg frame's x axis
   float _curveYaw(const Sensors& s, float aheadM);
   float _curveDist() const;
