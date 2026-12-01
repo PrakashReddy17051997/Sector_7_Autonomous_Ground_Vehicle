@@ -567,7 +567,10 @@ void RouteFollow::_step(const Sensors& s, const WallFollow& wf) {
     // distance, so the rover skipped the corner at building C. Now the path end counts only after
     // pathEndMinFrac of the taught effort, and never on yaw-only legs (LiDAR position unreliable there).
     const bool yawLeg = (yawLegs >> _i) & 1u;
-    if (_lp.atEnd() && !yawLeg && !((imuCurveLegs >> _i) & 1u) && !_lmkOn && _eff >= pathEndMinFrac * L.effort && (_state == DRIVE || _state == TURN)) {
+    // 01.12. (log_078): on needPathLegs (ramp 3) the path end counts only with a real match (dead reckoning from a pose
+    // that started 2-3 m off ended leg 6 on the climb)
+    const bool weakNpl = ((needPathLegs >> _i) & 1u) && _lp.score() < minPathScore;
+    if (_lp.atEnd() && !weakNpl && !yawLeg && !((imuCurveLegs >> _i) & 1u) && !_lmkOn && _eff >= pathEndMinFrac * L.effort && (_state == DRIVE || _state == TURN)) {
       _nextLeg(s, "path end"); return;
     }
   }
@@ -968,7 +971,7 @@ void RouteFollow::_step(const Sensors& s, const WallFollow& wf) {
         // every run (073: -2.7 m, it re-locked and ended at the path end). needPathLegs: the end scan / distance may
         // end the leg only when the localizer pose (matched or dead-reckoned) is within 1 m of the path end; else the
         // path end (top of _step) or the last resort ends it.
-        const bool pathShort = ((needPathLegs >> _i) & 1u) && _lpOn && _lp.leg() == _i && _lp.s() < _lp.sEnd() - 1.0f;
+        const bool pathShort = ((needPathLegs >> _i) & 1u) && _lpOn && _lp.leg() == _i;   // 01.12. (log_078): never on these legs
         if (!tiltedNow && !pathShort && (byLandmark || _loc.dip())) { _nextLeg(s, byLandmark ? "landmark + scan" : "scan dip"); return; }
         if (autoAdvance && _eff > lastResortFrac * L.effort + 2.0f) {   // last resort: end scan never matched
           _forced++;
@@ -998,9 +1001,12 @@ void RouteFollow::_step(const Sensors& s, const WallFollow& wf) {
         enu(s.lat(), s.lon(), L.lat, L.lon, e, n);
         if (e * e + n * n < 9.0f) { end = true; _forced++; }
       }
-      if (end && !(((needPathLegs >> _i) & 1u) && _lpOn && _lp.leg() == _i && _lp.s() < _lp.sEnd() - 1.0f)) { _nextLeg(s, "landmark (old rule)"); return; }
+      // 01.12. (log_078): on needPathLegs (ramp 3) neither distance nor the end scan ends the leg - only the LOCKED path end
+      // (top of _step) or the last resort below
+      const bool npl = ((needPathLegs >> _i) & 1u) && _lpOn && _lp.leg() == _i;
+      if (end && !npl) { _nextLeg(s, "landmark (old rule)"); return; }
       // wall leg whose wall is still there: the corner has not come yet - keep following it longer
-      const float lim = (L.end == END_LOST && _lostN < 8 ? 2.5f : advanceEffortFrac) * L.effort + 2.0f;  // wall seen in the last 2 s
+      const float lim = (npl ? 2.5f : (L.end == END_LOST && _lostN < 8 ? 2.5f : advanceEffortFrac)) * L.effort + (npl ? 3.0f : 2.0f);  // wall seen in the last 2 s
       if (autoAdvance && _eff > lim) {
         // landmark not found, but the leg is driven: switch to the next leg automatically
         _forced++;
@@ -1128,7 +1134,9 @@ bool RouteFollow::_floorAhead(const Sensors& s) {
   // down = the ground may fall away (edge of the raised path) -> forward blocked for 1 s.
   const uint32_t now = millis();
   const int a = s.usCm(4);
-  if (a > 40 && a < Sensors::kUsMaxCm) _dropMs = now ? now : 1;
+  // 01.12. (log_078, box 10): the front-angled ultrasonic reads a steady 46-59 cm on flat ground -> "drop" blocked every
+  // forward piece of the start K-turn; the back allowance was used up and it stood 15-50 s. Floor = up to floorMaxCm.
+  if (a > floorMaxCm && a < Sensors::kUsMaxCm) _dropMs = now ? now : 1;
   return !(_dropMs != 0 && now - _dropMs < 1000);
 }
 
@@ -1216,9 +1224,14 @@ void RouteFollow::_tactic(const Sensors& s, float dt, uint32_t now) {
       if (dt > 0 && dt < 0.1f) _shiftM += fabsf(_outV) * dt;
       const bool back = _kDir < 0;
       if (_kDir == 0) {                                     // no room either way: stand, look again every 1 s
+        // 01.12. (log_078): allowances used up -> it stood until moved by hand. After 5 s: fresh allowance (the room
+        // checks - LiDAR corridor ahead, rear free - stay)
+        if (_kWaitMs == 0) _kWaitMs = now ? now : 1;
+        if (now - _kWaitMs > 5000) { _netM = 0; _kWaitMs = 0; Serial.println("[route] K-turn: no room 5 s - fresh allowance"); }
         if (now - _tkMs > 1000) _tacStart(TK_KTURN, s, now, false);
         return;
       }
+      _kWaitMs = 0;
       // a piece ends when the room in its direction is used up, or the rover is kSegM/2 past where the turn began
       // (forward and backward pieces then balance: it stays within +-0.2 m) - unless the other direction has no
       // room, then it goes on up to the forward / backward limits
@@ -1330,6 +1343,8 @@ void RouteFollow::_startTurnStep(const Sensors& s, float ry, uint32_t now) {
     snprintf(_msg, sizeof(_msg), "start: turning %.0f deg (step %u)", _clamp(e, -90.0f, 90.0f), (unsigned)(_startRounds + 1));
   }
   const float e = _wrap(_stepTgt - ry);
+  // 01.12.: inside startDoneDeg the step is done even if the pivot flag stayed set (as the leg 8 turn, log_069)
+  if (fabsf(e) < startDoneDeg && _pivoting) { _pivoting = false; _hc = 0; _l = _r = 0; }
   if (fabsf(e) >= startDoneDeg || _pivoting) {
     if (now - _stateMs > startTurnTimeoutMs) {
       _startTurn = false;

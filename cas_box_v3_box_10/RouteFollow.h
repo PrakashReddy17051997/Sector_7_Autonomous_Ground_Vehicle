@@ -306,7 +306,9 @@ public:
   uint32_t turnTacticTimeoutMs = 60000;   // a turn may take this long before it gives up (start: PAUSE)
   float backShiftMaxM = 0.6f;         // backward shifts in total per turn (no drop sensor behind the rover)
   float fwdMoveMaxM = 1.5f;           // forward rolling (swing / shift / arc) in total per turn on the route
-  float fwdMoveStartM = 0.6f;         // ... in the start turn (raised path at M1, edge not visible to the LiDAR)
+  float fwdMoveStartM = 0.6f;
+  uint32_t _kWaitMs = 0;              // 01.12.: K-turn "no room" since
+  int floorMaxCm = 75;                // 01.12.: front-angled ultrasonic up to this = floor (box 10 reads 46-59 cm)         // ... in the start turn (raised path at M1, edge not visible to the LiDAR)
   uint8_t startMaxRounds = 4;
   float startDoneDeg = 15.0f;         // start turn: this close to the leg direction after a check = drive
   uint32_t startTurnTimeoutMs = 150000;   // start turn: give up (PAUSE, turn by hand) after this (log_031: ~5 deg per shift)
