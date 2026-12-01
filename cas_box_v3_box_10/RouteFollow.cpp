@@ -963,7 +963,13 @@ void RouteFollow::_step(const Sensors& s, const WallFollow& wf) {
         // ended leg 6 1.4 m early, leg 7 started on the ramp and legs 7-8 missed the pole. No end-scan end while tilted -
         // level again, the path match takes over and ends the leg at its path end (as in logs 069 / 070 / 073 / 074).
         const bool tiltedNow = fabsf(s.pitchDeg() - _pitchStart) >= 5.0f;
-        if (!tiltedNow && (byLandmark || _loc.dip())) { _nextLeg(s, byLandmark ? "landmark + scan" : "scan dip"); return; }
+        // 01.12. (log_077, also 075): ramp 3 (leg 6) ended on distance + end scan after 5.3 m while the localizer (weak
+        // match, pose from distance + gyro) said 2.3 of 5.4 m - the rover had started leg 6 3 m before its start, as in
+        // every run (073: -2.7 m, it re-locked and ended at the path end). needPathLegs: the end scan / distance may
+        // end the leg only when the localizer pose (matched or dead-reckoned) is within 1 m of the path end; else the
+        // path end (top of _step) or the last resort ends it.
+        const bool pathShort = ((needPathLegs >> _i) & 1u) && _lpOn && _lp.leg() == _i && _lp.s() < _lp.sEnd() - 1.0f;
+        if (!tiltedNow && !pathShort && (byLandmark || _loc.dip())) { _nextLeg(s, byLandmark ? "landmark + scan" : "scan dip"); return; }
         if (autoAdvance && _eff > lastResortFrac * L.effort + 2.0f) {   // last resort: end scan never matched
           _forced++;
           Serial.printf("[route] leg %u: end scan not matched after %.1f/%.1f effort -> next leg\n",
@@ -992,7 +998,7 @@ void RouteFollow::_step(const Sensors& s, const WallFollow& wf) {
         enu(s.lat(), s.lon(), L.lat, L.lon, e, n);
         if (e * e + n * n < 9.0f) { end = true; _forced++; }
       }
-      if (end) { _nextLeg(s, "landmark (old rule)"); return; }
+      if (end && !(((needPathLegs >> _i) & 1u) && _lpOn && _lp.leg() == _i && _lp.s() < _lp.sEnd() - 1.0f)) { _nextLeg(s, "landmark (old rule)"); return; }
       // wall leg whose wall is still there: the corner has not come yet - keep following it longer
       const float lim = (L.end == END_LOST && _lostN < 8 ? 2.5f : advanceEffortFrac) * L.effort + 2.0f;  // wall seen in the last 2 s
       if (autoAdvance && _eff > lim) {

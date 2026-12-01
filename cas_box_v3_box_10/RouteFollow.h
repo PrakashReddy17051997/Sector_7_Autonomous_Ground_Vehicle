@@ -149,6 +149,9 @@ public:
   // the taught frame change (no LiDAR). The leg ends at the taught path length. Obstacle stops / curve avoid,
   // ultrasonic and the SafetyGuard stay on. 0 = off.
   uint32_t imuCurveLegs = (1u << 6) | (1u << 7);   // legs 7 (ramp end -> before the pole) and 8 (arc to the K corner)
+  // 01.12. (logs 075 / 077): legs that must reach their taught path end (localizer pose within 1 m) before the end
+  // scan / distance may end them - leg 6 = ramp 3 (bit i = leg i+1)
+  uint32_t needPathLegs = (1u << 5);
   float curveLeadM = 0.2f, curveMinScore = 0.6f;
   float curveFixScore = 0.85f;    // 01.12.: next curve leg takes the LiDAR frame only with a match this good
   float curveChainAdjDeg = -5.0f; // 01.12.: chained frame correction (LiDAR - chain, logs 069/070/073/076)
