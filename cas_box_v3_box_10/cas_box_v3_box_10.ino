@@ -75,6 +75,8 @@
 #include "Countdown.h"       // 18.11.: countdown start (display, web card, double tap, u-blox clock)
 #include "CalibrationManager.h"   // 19.11.: per-box LiDAR angle + start trim in flash
 #include "SelfCheck.h"            // 24.11.: sensor check during the countdown
+#include "MotionUi.h"             // MotionUi (30.11.): acceleration card on the web page
+#include "LiftGuard.h"            // LiftGuard (30.11.): lifted -> wheels stop, web card "Lift stop"
 #include "DriveLog.h"
 #include "SafetyGuard.h"
 #include "GpsNav.h"
@@ -155,6 +157,10 @@ const float LIDAR_REAR_CM = 12.5f;   // LiDAR centre -> rear bumper
 WebHMI hmi;           // web server + page
 RoverLink rover;      // connection to the rover
 Sensors sensors;      // all box sensors
+MotionUi motionUi;    // MotionUi (30.11.)
+LiftGuard lift;       // LiftGuard (30.11.)
+uint16_t liftWifiSeen = 0;      // 01.12.: LiftGuard lifts already passed on to the radio
+uint32_t wheelsMovedMs = 0;     // 01.12.: last time a wheel command was given (tap gate: taps only while standing)
 DisplayManager disp;  // small OLED on the box
 Countdown countdown;  // 18.11.
 CalibrationManager cal;   // 19.11.
@@ -308,6 +314,8 @@ void setup() {
   wall.begin(hmi.server());
   mission.begin(hmi.server());
   countdown.begin(hmi.server());   // 18.11.
+  motionUi.begin(hmi.server());    // MotionUi (30.11.): /motion.js, /motion.json
+  lift.begin(hmi.server());        // LiftGuard (30.11.): /lift.js, /lift.json, /lift
   // 19.11.: calibration card + endpoints (the flash is written in loop())
   hmi.server()->on("/selfcheck.json", HTTP_GET, [](AsyncWebServerRequest* req) { req->send(200, "application/json", selfCheck.json()); });   // 24.11.
   hmi.server()->on("/cal.js", HTTP_GET, [](AsyncWebServerRequest* req) { req->send(200, "application/javascript", kCalJs); });
@@ -376,6 +384,10 @@ void loop() {
   uint32_t t0 = micros();
   hmi.tick();
   sensors.update();
+  motionUi.update(sensors);   // MotionUi (30.11.)
+  lift.update(sensors);       // LiftGuard (30.11.)
+  if (lift.wifiLifts() != liftWifiSeen) { liftWifiSeen = lift.wifiLifts(); radio.wake("lifted / tipped"); }   // 01.12.
+  sensors.imuRw().tapGate = millis() - wheelsMovedMs > 1000;   // 01.12.: double taps only after 1 s standing
   radio.update(sensors, mission.active(), rover.ip());   // v3: phone off during the mission / double tap
 
   // ---- driving -------------------------------------------------------------------------------
@@ -468,6 +480,7 @@ void loop() {
   // log_018: at the ramp foot the front ultrasonic read 9-23 cm (the ramp surface) -> stop / kick /
   // stop. On ramp legs it stops only for something really close.
   guard.cfg.frontStopCm = mission.route.onRamp() ? 10 : 50;   // 19.11.: 50 cm (was 25)
+  lift.apply(l, r);   // LiftGuard (30.11.): lifted -> target 0 (the shaper ramps its own state down)
   safetyReason = USE_SAFETY_GUARD ? guard.apply(sensors, l, r) : (uint8_t)SafetyGuard::OK;
 
   // make small commands move the rover (dead band, pivot minimum, breakaway kick); no kick while
@@ -482,6 +495,8 @@ void loop() {
   shaper.apply(l, r, safetyReason != SafetyGuard::OK);   // gradual; a guard stop (obstacle / tilt) drops the speed at once
 
   l *= ROVER_SPEED_SCALE; r *= ROVER_SPEED_SCALE;   // 24.11. box 10: slower (see ROVER_SPEED_SCALE)
+  lift.apply(l, r);   // LiftGuard (30.11.): lifted -> wheels stop at once
+  if (fabsf(l) > 0.02f || fabsf(r) > 0.02f) wheelsMovedMs = millis();   // 01.12.: tap gate
   rover.setDrive(l, r);                 // every loop pass, after guard and shaper
   // route progress = what really went to the rover, as the command it equals at 11.6 V (so the
   // effort per metre does not change with the battery); 24.11.: x rover 10 speed / rover 7 speed (taught metres)

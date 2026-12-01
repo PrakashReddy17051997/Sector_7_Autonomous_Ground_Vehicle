@@ -48,6 +48,22 @@ public:
   // doubleTaps() counts them; the ring buffer holds the IMU signal around the last one (tapRecord()).
   float tapMinMs2 = 4.0f, tapK = 6.0f;
   uint16_t tapMaxMs = 80, tapGapMinMs = 120, tapGapMaxMs = 700, tapQuietMs = 250;
+  // 01.12. (professor 24.11.: the double tap did not work - use the accelerometer): a 2nd detector on the RAW
+  // accelerometer (0x08..0x0D, gravity included, less smoothed than the fusion's linear acceleration) - the
+  // CHANGE between two samples |a(k) - a(k-1)| (jerk). Same spike / double rules (jerkMinMs2, jerkK x RMS, spike
+  // <= tapMaxMs, 2nd 120..700 ms later, quiet before). Either detector counts a double tap (1 s apart).
+  // Only while tapGate is true (the sketch: rover standing) - paving joints while driving cannot open the Wi-Fi.
+  float jerkMinMs2 = 3.0f, jerkK = 6.0f;
+  uint16_t jerkQuietMs = 300;
+  bool tapGate = true;
+  // 01.12.: linear acceleration (gravity removed) + gravity vector, m/s^2, sensor frame, from the last good sample
+  // (LiftGuard / MotionUi use these instead of their own I2C reads). false before the first sample.
+  bool linGrav(float& lx, float& ly, float& lz, float& gx, float& gy, float& gz) const {
+    if (!_lgOk) return false;
+    lx = _lin[0]; ly = _lin[1]; lz = _lin[2]; gx = _grv[0]; gy = _grv[1]; gz = _grv[2];
+    return true;
+  }
+  float jerkNow() const { return _jNow; }
   uint16_t doubleTaps() const { return _dTaps; }
   uint32_t lastTapMs() const { return _tapMs; }
   float accRms() const { return sqrtf(_rms2); }
@@ -79,4 +95,12 @@ private:
   uint32_t _spikeStart = 0, _spikeEnd = 0, _quietSince = 0, _noisyBefore = 0, _tap1 = 0, _tapMs = 0;  // _quietSince = last noisy moment
   bool _inSpike = false;
   uint16_t _dTaps = 0;
+  // 01.12. raw-accelerometer jerk detector + shared linear / gravity values
+  void _jerkTap(int16_t ax, int16_t ay, int16_t az, uint32_t now);
+  void _countDouble(uint32_t now, const char* src, float peak, float thr);
+  float _lin[3] = {0, 0, 0}, _grv[3] = {0, 0, 0}; bool _lgOk = false;
+  int16_t _accPrev[3] = {0, 0, 0}; bool _accPrevOk = false;
+  float _jRms2 = 0.04f, _jNow = 0, _jPeak = 0;
+  uint32_t _jStart = 0, _jQuietSince = 0, _jNoisyBefore = 0, _jTap1 = 0;
+  bool _jInSpike = false;
 };

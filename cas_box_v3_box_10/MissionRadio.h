@@ -55,6 +55,8 @@ public:
 
   bool quiet() const { return _quiet; }
   bool woken() const { return _wake; }
+  // 01.12.: open the Wi-Fi for the phone from outside (LiftGuard: lifted / tipped) - like a double tap, no recording
+  void wake(const char* why) { if (!_wake) Serial.printf("[radio] %s -> Wi-Fi open for the phone\n", why); _wake = true; }
   uint16_t kicked() const { return _kicked; }
   const char* lastFile() const { return _lastFile; }
   String statusText() const {
