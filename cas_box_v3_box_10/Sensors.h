@@ -40,6 +40,7 @@ public:
   // 2026-11-04: imuOk() = IMU started AND a checked sample in the last 0.5 s (ImuManager::headingReady)
   bool imuOk() const { return _imuReady && _imu.headingReady(); }
   const ImuManager& imu() const { return _imu; }            // v3: double tap + IMU recording
+  ImuManager& imuRw() { return _imu; }                      // 01.12.: the sketch sets tapGate
   bool gpsUtc(char* buf, size_t n) { return _gps.utc(buf, n); }   // v3: GPS clock (UTC), false if unknown
   bool gpsSod(long& sod, uint32_t& ageMs) { return _gps.utcSod(sod, ageMs); }   // 18.11.: countdown clock
   uint32_t imuBadSamples() const { return _imu.badSamples(); }

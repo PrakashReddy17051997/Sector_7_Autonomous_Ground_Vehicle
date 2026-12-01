@@ -84,9 +84,18 @@ void ImuManager::update() {
   for (uint8_t i = 0; i < 4; ++i) _cal[i] = (health[0] >> (6 - 2 * i)) & 3;
   _lastUpdateMs = now;
 
-  // v3: linear acceleration (0x28..0x2D) for the double tap + IMU recording (one 6-byte read, ~0.2 ms)
-  uint8_t lia[6];
+  // v3: linear acceleration (0x28..0x2D) for the double tap + IMU recording; 01.12.: + gravity (0x2E..0x33) in the
+  // same read (12 bytes) for LiftGuard / MotionUi, and the raw accelerometer (0x08..0x0D) for the jerk tap
+  uint8_t acc[6];
+  if (readBno(0x08, acc, sizeof(acc)))
+    _jerkTap((int16_t)(acc[0] | (acc[1] << 8)), (int16_t)(acc[2] | (acc[3] << 8)), (int16_t)(acc[4] | (acc[5] << 8)), now);
+  uint8_t lia[12];
   if (readBno(0x28, lia, sizeof(lia))) {
+    for (uint8_t k = 0; k < 3; k++) {
+      _lin[k] = (int16_t)(lia[2 * k] | (lia[2 * k + 1] << 8)) * 0.01f;
+      _grv[k] = (int16_t)(lia[6 + 2 * k] | (lia[7 + 2 * k] << 8)) * 0.01f;
+    }
+    _lgOk = true;
     const int16_t ax = (int16_t)(lia[0] | (lia[1] << 8)), ay = (int16_t)(lia[2] | (lia[3] << 8)),
                   az = (int16_t)(lia[4] | (lia[5] << 8));
     _rAx[_rI] = ax; _rAy[_rI] = ay; _rAz[_rI] = az;
@@ -127,15 +136,57 @@ void ImuManager::_tap(int16_t ax, int16_t ay, int16_t az, uint32_t now) {
   if (_tap1 != 0) {
     const uint32_t gap = _spikeStart - _tap1;
     if (gap >= tapGapMinMs && gap <= tapGapMaxMs) {
-      _dTaps++;
-      _tapMs = now;
       _tap1 = 0;
-      Serial.printf("[imu] DOUBLE TAP (peak %.1f m/s^2, thr %.1f)\n", _peak, thr);
+      _countDouble(now, "lin. acc", _peak, thr);
       return;
     }
   }
   // first tap: only after a quiet time (driving vibration / a series of bumps does not start one)
   _tap1 = (_spikeStart - _noisyBefore >= tapQuietMs) ? _spikeStart : 0;
+}
+
+// 01.12.: a double tap from either detector; not while tapGate is off, not twice within 1 s
+void ImuManager::_countDouble(uint32_t now, const char* src, float peak, float thr) {
+  if (!tapGate) return;
+  if (_tapMs != 0 && now - _tapMs < 1000) return;
+  _dTaps++;
+  _tapMs = now;
+  Serial.printf("[imu] DOUBLE TAP (%s, peak %.1f m/s^2, thr %.1f)\n", src, peak, thr);
+}
+
+// 01.12.: raw accelerometer (0.01 m/s^2, gravity included) -> change between two samples = jerk; spike / double
+// state machine like _tap() on that value
+void ImuManager::_jerkTap(int16_t ax, int16_t ay, int16_t az, uint32_t now) {
+  if (!_accPrevOk) { _accPrev[0] = ax; _accPrev[1] = ay; _accPrev[2] = az; _accPrevOk = true; return; }
+  const float dx = ax - _accPrev[0], dy = ay - _accPrev[1], dz = az - _accPrev[2];
+  _accPrev[0] = ax; _accPrev[1] = ay; _accPrev[2] = az;
+  const float j = 0.01f * sqrtf(dx * dx + dy * dy + dz * dz);
+  _jNow = j;
+  if (!tapGate) { _jInSpike = false; _jTap1 = 0; _jQuietSince = now; return; }   // driving: no taps, not "quiet"
+  const float thr = fmaxf(jerkMinMs2, jerkK * sqrtf(_jRms2));
+  if (!_jInSpike) {
+    if (j > thr) {
+      _jInSpike = true; _jStart = now; _jNoisyBefore = _jQuietSince; _jPeak = j;
+    } else {
+      _jRms2 = 0.99f * _jRms2 + 0.01f * j * j;
+      if (j > 0.5f * thr) _jQuietSince = now;
+    }
+    return;
+  }
+  if (j > _jPeak) _jPeak = j;
+  if (j > 0.5f * thr) {
+    if (now - _jStart > tapMaxMs) _jTap1 = 0;   // too long: a bump
+    return;
+  }
+  _jInSpike = false;
+  const bool shortSpike = now - _jStart <= tapMaxMs;
+  _jQuietSince = now;
+  if (!shortSpike) { _jTap1 = 0; return; }
+  if (_jTap1 != 0) {
+    const uint32_t gap = _jStart - _jTap1;
+    if (gap >= tapGapMinMs && gap <= tapGapMaxMs) { _jTap1 = 0; _countDouble(now, "accelerometer jerk", _jPeak, thr); return; }
+  }
+  _jTap1 = (_jStart - _jNoisyBefore >= jerkQuietMs) ? _jStart : 0;
 }
 
 uint16_t ImuManager::tapRecord(int16_t* ax, int16_t* ay, int16_t* az, int16_t* yaw16) const {
