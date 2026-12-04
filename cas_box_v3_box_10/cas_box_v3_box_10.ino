@@ -159,6 +159,7 @@ RoverLink rover;      // connection to the rover
 Sensors sensors;      // all box sensors
 MotionUi motionUi;    // MotionUi (30.11.)
 LiftGuard lift;       // LiftGuard (30.11.)
+bool liftPauseSent = false;       // 04.12.: route paused once per lift stop
 uint16_t liftWifiSeen = 0;      // 01.12.: LiftGuard lifts already passed on to the radio
 uint32_t wheelsMovedMs = 0;     // 01.12.: last time a wheel command was given (tap gate: taps only while standing)
 DisplayManager disp;  // small OLED on the box
@@ -385,7 +386,15 @@ void loop() {
   hmi.tick();
   sensors.update();
   motionUi.update(sensors);   // MotionUi (30.11.)
+  lift.driving = millis() - wheelsMovedMs < 2000;   // 04.12. (log_084): the height rule only while standing
   lift.update(sensors);       // LiftGuard (30.11.)
+  // 04.12. (log_084): a lift stop during a mission pauses the route with that reason (before: wheels at 0, the route
+  // went round an "obstacle" that was not there and paused "cannot get round")
+  if (lift.lifted() && mission.active() && !liftPauseSent) {
+    liftPauseSent = true;
+    mission.route.pause("LIFT STOP - clear it on the Lift stop card, then Resume");
+  }
+  if (!lift.lifted()) liftPauseSent = false;
   if (lift.wifiLifts() != liftWifiSeen) { liftWifiSeen = lift.wifiLifts(); radio.wake("lifted / tipped"); }   // 01.12.
   sensors.imuRw().tapGate = millis() - wheelsMovedMs > 1000;   // 01.12.: double taps only after 1 s standing
   radio.update(sensors, mission.active(), rover.ip());   // v3: phone off during the mission / double tap
