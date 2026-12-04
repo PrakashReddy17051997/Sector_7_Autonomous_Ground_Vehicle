@@ -159,7 +159,7 @@ public:
       if (_vUp > _vRise) _vRise = _vUp;
       if (_vUp > _vMax) _vMax = _vUp;
       if (_hUp > _hMaxOut) _hMaxOut = _hUp;
-      if (!_wifiDone && _hUp > wifiLiftM && _vRise > vMin && !driving) {   // 04.12.: not from bumps while driving _wifiDone = true; _wifiN++; Serial.println("[lift] rise > wifiLiftM -> Wi-Fi"); }
+      if (!_wifiDone && _hUp > wifiLiftM && _vRise > vMin && !driving) { _wifiDone = true; _wifiN++; Serial.println("[lift] rise > wifiLiftM -> Wi-Fi"); }   // 04.12.: not while driving
       if (now - _riseMs > riseMs || _vUp < -0.3f) { _rise = false; _vUp = 0; _hUp = 0; _wifiDone = false; }   // rise over
     }
 
