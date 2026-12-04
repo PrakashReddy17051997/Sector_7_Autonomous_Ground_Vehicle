@@ -372,6 +372,10 @@ bool RouteFollow::frontMapped(const Sensors& s) const {
   return _lp.newPointsAhead(sc, half, look) == 0;
 }
 
+bool RouteFollow::rampTail() const {
+  return ((rampTailLegs >> _i) & 1u) && _lpOn && _i < _lp.legs() && _lp.leg() == _i && _lp.s() >= _lp.sEnd() - rampTailM;
+}
+
 bool RouteFollow::pathLocked() const {
   return _lpOn && _i < _lp.legs() && _lp.lostN() < 8 && _lpOkMs != 0 && millis() - _lpOkMs < 3000;   // 19.11.: no map past its last leg
 }
@@ -694,7 +698,9 @@ void RouteFollow::_step(const Sensors& s, const WallFollow& wf) {
     for (uint8_t k = 0; k < Sensors::kLidarPoints; k++) _scan[k] = s.lidarCm(k);
     const float dy = _wrap(s.yawDeg() - _lpYawPrev) * DEG_TO_RAD;
     _lpYawPrev = s.yawDeg();
-    _lp.step(_scan, dy, _lpEffAcc, fabsf(s.pitchDeg() - _pitchStart) >= 5.0f);   // 26.11.: start level (log_057)
+    // 04.12. (log_083): the pitch read 6-9 deg off for most of leg 2 (also on flat ground) -> "tilted" -> no LiDAR match
+    // for 60 s. The flat tail of leg 2 (rampTail) always matches.
+    _lp.step(_scan, dy, _lpEffAcc, fabsf(s.pitchDeg() - _pitchStart) >= 5.0f && !rampTail());   // 26.11.: start level (log_057)
     _lpEffAcc = 0;
     if (_lp.ok()) _lpOkMs = now;
     // 06.11. (replay of log_026): "path end" alone ended legs far too early - legs whose taught path is
@@ -2083,6 +2089,9 @@ bool RouteFollow::_obsDetect(const Sensors& s, const Leg& L, uint32_t now, float
     _wallBias = _clamp(b, -wallKeepMaxDeg, wallKeepMaxDeg);
   }
   // v6: curved avoidance may bend the route direction this step (not on a ramp leg, not where the leg ends at a wall)
+  // 04.12.: rampLeg = ramp leg but not its flat tail (rampTail): there the LiDAR sees the wall that ends leg 2. The curved
+  // avoidance (gap steering, corner stop) stays off on the whole ramp leg (the side boards at the crest, replay of log_079).
+  const bool rampLeg = ((rampLegs >> _i) & 1u) && !rampTail();
   _gapOk = curveAvoid && !((rampLegs >> _i) & 1u) && !(L.end == END_FRONT && _eff >= 0.3f * L.effort);
   _gapLineYaw = _lineYaw(L, _stepRy);                              // v6: the line to come back to (path / leg direction)
   // v6: something within 3 cm beside the front half of the 25 cm body (a corner about to touch) -> stop at once,
@@ -2106,10 +2115,13 @@ bool RouteFollow::_obsDetect(const Sensors& s, const Leg& L, uint32_t now, float
   }
   // 19.11. (sim, leg 6): on a RAMP leg the flat LiDAR sees the ramp surface at its foot / crest as a wall 2 m wide and
   // the detour tried to go round the ramp. There only the front ultrasonic starts a detour (the SafetyGuard stays).
-  if ((rampLegs >> _i) & 1u) {
+  if (rampLeg) {
     const int u0 = s.usCm(0);
     f = (u0 > 2 && u0 < Sensors::kUsMaxCm) ? (float)u0 : 999.0f;
     agree = false;
+  } else if ((rampLegs >> _i) & 1u) {   // 04.12.: flat tail of leg 2 - the LiDAR alone (the front ultrasonic reads floor echoes)
+    f = lidF >= 20.0f ? lidF : 999.0f;  // a wall comes closer step by step (stop at 41 cm); a lone point < 20 cm at the bumper
+    agree = false;                      // edge is no wall (replay of log_079: one point 10 cm before the nose for 0.5 s)
   }
   _obsFront = f;
   const float trig = obsStopCm + obsLeadCm;
@@ -2124,7 +2136,7 @@ bool RouteFollow::_obsDetect(const Sensors& s, const Leg& L, uint32_t now, float
   const float lid = c < 2.49f ? c * 100.0f - lidarNoseCm : 999.0f;
   const int u = s.usCm(0);
   const float us = (u > 2 && u < Sensors::kUsMaxCm) ? (float)u : 999.0f;
-  if (!((rampLegs >> _i) & 1u) && staticFilter && pathLocked() && lid < 900.0f && lid <= us + 25.0f &&
+  if (!rampLeg && staticFilter && pathLocked() && lid < 900.0f && lid <= us + 25.0f &&
       _lp.newPointsAhead(_scan, obsHalfWM, (lid + lidarNoseCm) / 100.0f + 0.20f) < 2) {
     if (_corridor(s, 0, 0.18f, 1.5f) >= lpStopM) { _lowN = 0; return false; }
     agree = true; f = 0;                                           // even a mapped wall that close: go round

@@ -171,7 +171,14 @@ public:
   // more than slopeDeg, and slopeHoldMs after that. Before / after the slope the obstacle handling is on.
   float slopeDeg = 4.0f;
   uint32_t slopeHoldMs = 3000;
-  bool onRamp() const { return active() && ((rampLegs >> _i) & 1u) && _slopeMs != 0 && millis() - _slopeMs < slopeHoldMs; }
+  // 04.12. (logs 080 / 082 / 083): leg 2 ends on FLAT ground at a wall, 4-5 m after the crest of ramp 2. Its ramp mode
+  // (LiDAR obstacle handling and LiDAR stops off, front ultrasonic at 10 cm) ran to the very end of the leg: when the
+  // localizer was weak there the rover drove on its gyro heading into that wall (082: hit at 4 cm; 083: pushed against it
+  // for 4 s). On rampTailLegs the last rampTailM of the taught path (localizer on this leg) are flat: no ramp mode.
+  uint32_t rampTailLegs = (1u << 1);
+  float rampTailM = 4.0f;
+  bool rampTail() const;
+  bool onRamp() const { return active() && ((rampLegs >> _i) & 1u) && _slopeMs != 0 && millis() - _slopeMs < slopeHoldMs && !rampTail(); }
   // LOCAL PATH MODE (2026-10-29): every leg in its own frame (LocalPath.h, tools/localpath.py).
   // LocalLocalizer gives x / y / heading in the leg frame (gyro + speed guess + LiDAR matched
   // against the leg's taught walls); while it is LOCKED the rover steers to the taught path point

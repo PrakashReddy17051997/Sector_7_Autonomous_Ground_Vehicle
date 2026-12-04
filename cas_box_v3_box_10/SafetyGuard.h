@@ -76,7 +76,13 @@ public:
       if (!usNear) _usMs = 0; else if (_usMs == 0) _usMs = millis() | 1u;
       // 19.11. (rain, log_043: a wet sensor read 16 cm for seconds): alone it must hold 1 s (was 300 ms)
       // 19.11. (log_048: floor echo 40-70 cm with the LiDAR free) alone only below frontUsAloneCm
-      if (usNear && ((s.usCm(0) < cfg.frontUsAloneCm && millis() - _usMs >= 1000) || _lidarFrontMinCm(s) < (uint16_t)(cfg.frontStopCm + 30))) why = FRONT_US;
+      // 04.12. (logs 080 / 083): pressed against a wall the front ultrasonic reads 1-2 cm, which _valid() drops as "no
+      // reading" - the rover pushed on for seconds (083: 4 s at 1-10 cm). 1-2 cm with the LiDAR front blank (too close
+      // for it) or < 60 cm = touching: stop at once.
+      const int u0 = s.usCm(0);
+      const uint16_t lf = _lidarFrontMinCm(s);
+      if (u0 >= 1 && u0 <= 2 && (lf == 0xFFFF || lf < 60)) why = FRONT_US;
+      else if (usNear && ((s.usCm(0) < cfg.frontUsAloneCm && millis() - _usMs >= 1000) || _lidarFrontMinCm(s) < (uint16_t)(cfg.frontStopCm + 30))) why = FRONT_US;
       else if (cfg.useFrontAngled && _valid(s.usCm(4)) && s.usCm(4) < cfg.angledStopCm) why = FRONT_ANGLED;
       else if (_lidarBodyStop(s)) why = FRONT_LIDAR;                   // 24.11.: body-wide strip, from the bumper
       else if (_lidarFrontMinCm(s) < cfg.lidarStopCm) why = FRONT_LIDAR;
