@@ -91,7 +91,7 @@ public:
   float stillMs2 = 0.5f;   // ... and |a| below this ...
   uint32_t stillMs = 1500; // ... for this long
   float wifiLiftM = 0.40f;  // m: 01.12.: a rise this high (and > vMin) opens the Wi-Fi (no wheel stop below hLift)
-  // 04.12. (log_084): the bump at the crest of ramp 2 (pitch +6 -> -7 deg in 0.5 s) latched "lifted higher than any
+  // 04.12. (log_084): driving fast over the water drain before ramp 2, then up the ramp (pitch +6 -> -7 deg in 0.5 s) latched "lifted higher than any
   // ramp" while the rover DROVE - wheels held at 0 for 130 s, the route only saw "obstacle - cannot get round". The
   // height rule needs the rover standing: the sketch sets driving = wheels commanded in the last 2 s. Tipped (> tipDeg)
   // stops in both cases.
@@ -159,7 +159,7 @@ public:
       if (_vUp > _vRise) _vRise = _vUp;
       if (_vUp > _vMax) _vMax = _vUp;
       if (_hUp > _hMaxOut) _hMaxOut = _hUp;
-      if (!_wifiDone && _hUp > wifiLiftM && _vRise > vMin) { _wifiDone = true; _wifiN++; Serial.println("[lift] rise > wifiLiftM -> Wi-Fi"); }
+      if (!_wifiDone && _hUp > wifiLiftM && _vRise > vMin && !driving) {   // 04.12.: not from bumps while driving _wifiDone = true; _wifiN++; Serial.println("[lift] rise > wifiLiftM -> Wi-Fi"); }
       if (now - _riseMs > riseMs || _vUp < -0.3f) { _rise = false; _vUp = 0; _hUp = 0; _wifiDone = false; }   // rise over
     }
 
