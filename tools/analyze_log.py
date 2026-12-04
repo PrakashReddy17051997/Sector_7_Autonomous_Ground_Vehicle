@@ -51,6 +51,8 @@ _VERSION = 2   # of the last loaded file; v3: the GPS fields carry route debug (
 
 def record_dtype(lidar_points, version=2):
     tail = [("markTag", "u1"), ("reserved", "u1")] if version >= 2 else []  # v2: tag of the latest mark
+    if version >= 4:   # v4 (04.12.2026): GPS in its own fields at the end
+        tail += [("gLatE7", "<i4"), ("gLonE7", "<i4"), ("gHdopX100", "<u2"), ("gSats", "u1"), ("gFlags", "u1")]
     return np.dtype([
         ("ms", "<u4"), ("latE7", "<i4"), ("lonE7", "<i4"), ("hdopX100", "<u2"),
         ("sats", "u1"), ("flags", "u1"),
@@ -71,7 +73,7 @@ def load(path):
         sys.exit(f"{path}: file too short")
     magic, version, npts, rsize, period, start_ms = HEADER.unpack_from(raw)
     global _VERSION
-    if magic != b"CASLOG" or version not in (1, 2, 3):
+    if magic != b"CASLOG" or version not in (1, 2, 3, 4):
         sys.exit(f"{path}: not a CAS log (magic {magic!r}, version {version})")
     _VERSION = version
     dt = record_dtype(npts, version)
@@ -153,10 +155,14 @@ def derive(rec, decl_deg, heading_mode="gps"):
     """Physical units + local east/north metres around the first GPS fix."""
     t = (rec["ms"].astype(np.int64) - int(rec["ms"][0])) / 1000.0
     fix = (rec["flags"] & 1) > 0
-    if _VERSION >= 3:
-        fix = np.zeros(len(rec), bool)   # v3: no GPS in the record
     lat = rec["latE7"] / 1e7
     lon = rec["lonE7"] / 1e7
+    if _VERSION == 3:
+        fix = np.zeros(len(rec), bool)   # v3: no GPS in the record
+    elif _VERSION >= 4:                  # v4: GPS in its own fields
+        fix = (rec["gFlags"] & 1) > 0
+        lat = rec["gLatE7"] / 1e7
+        lon = rec["gLonE7"] / 1e7
     if fix.any():
         i0 = int(np.argmax(fix))
         lat0, lon0 = lat[i0], lon[i0]
@@ -196,8 +202,13 @@ def derive(rec, decl_deg, heading_mode="gps"):
                  carrot_err=s16(lo) / 10.0, ctrl_err=s16(rec["hdopX100"]) / 10.0,
                  lp_score=rec["sats"] / 100.0, dbg_tap=(fl >> 3) & 1, dbg_settle=(fl >> 4) & 1,
                  dbg_kick=(fl >> 5) & 1, dbg_step=(fl >> 6) & 1, located=(fl >> 7) & 1)
-        d["hdop"] = np.zeros(len(rec)); d["sats"] = np.zeros(len(rec), int)
-        d["lat"] = d["lon"] = np.zeros(len(rec))
+        if _VERSION >= 4:
+            d["hdop"] = rec["gHdopX100"] / 100.0; d["sats"] = rec["gSats"].astype(int)
+            d["lat"] = lat; d["lon"] = lon
+            d["gps_chars"] = ((rec["gFlags"] >> 1) & 1).astype(int)
+        else:
+            d["hdop"] = np.zeros(len(rec)); d["sats"] = np.zeros(len(rec), int)
+            d["lat"] = d["lon"] = np.zeros(len(rec))
     d["heading_imu"] = np.mod(-yaw + decl_deg, 360.0)   # old formula (magnetometer mode)
     d["heading_src"] = "IMU (relative)"
     d["align"] = dict(samples=0)

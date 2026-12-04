@@ -75,7 +75,7 @@ private:
 #pragma pack(push, 1)
   struct LogHeader {          // 16 bytes at the start of each file
     char magic[6];            // "CASLOG"
-    uint8_t version;          // 3 (v3: GPS fields carry route debug, see Sample; 2 = GPS; 1 = no mark tags)
+    uint8_t version;          // 4 (v4: + own GPS fields at the end; v3: GPS slots carry route debug, see Sample; 2 = GPS; 1 = no mark tags)
     uint8_t lidarPoints;      // 90
     uint16_t recordSize;      // sizeof(LogRecord)
     uint16_t periodMs;        // 250
@@ -104,10 +104,15 @@ private:
     uint16_t lidarCm[Sensors::kLidarPoints];  // index 0 = front, clockwise, 4 deg each, 0 = none
     uint8_t markTag;          // v2: tag of the latest mark (see "Mark TAGS" above)
     uint8_t reserved;         // v2: route leg 1..255 (0 = no route); navByte keeps the state
+    // v4 (04.12.2026): the GPS again, in its own fields (the old GPS slots above still carry the route debug)
+    int32_t gLatE7, gLonE7;   // degrees * 1e7 (last valid fix)
+    uint16_t gHdopX100;       // HDOP * 100 (0 = unknown)
+    uint8_t gSats;            // satellites used (0 = unknown)
+    uint8_t gFlags;           // bit0 fix (< 3 s old), bit1 NMEA characters arrived since the last record
   };
 #pragma pack(pop)
   static_assert(sizeof(LogHeader) == 16, "LogHeader layout");
-  static_assert(sizeof(LogRecord) == 44 + 2 * Sensors::kLidarPoints, "LogRecord layout");
+  static_assert(sizeof(LogRecord) == 56 + 2 * Sensors::kLidarPoints, "LogRecord layout");
 
   void _start();
   void _stop();
@@ -127,7 +132,8 @@ private:
   // writes it in one store, loop() reads it in one load -> count and tag always belong together
   volatile uint16_t _markWord = 0;
   uint8_t _marks() const { return (uint8_t)(_markWord >> 8); }
-  uint8_t _seenMarks = 0, _seenTag = 0;  // loop(): last mark already measured, and its tag
+  uint8_t _seenMarks = 0, _seenTag = 0;
+  mutable uint32_t _gpsCharsSeen = 0;   // v4: NMEA characters at the last record  // loop(): last mark already measured, and its tag
   char _markInfo[72] = "";     // what the box measured at the latest mark (for the page)
 
   // state, written by loop(); read by the web task (single 32-bit/8-bit values: atomic)
