@@ -558,6 +558,7 @@ private:
   float _gzX[kGz] = {0}, _gzY[kGz] = {0}; uint16_t _gzAllow[kGz] = {0};
   bool _gzReady = false, _gzRef = false; uint8_t _gzN = 0;
   double _gzLat0 = 0, _gzLon0 = 0; float _gzE0 = 0, _gzN0 = 0, _gzMapX0 = 0, _gzMapY0 = 0;
+  float _gzPx = 0, _gzPy = 0; uint8_t _gzPn = 0;   // measured start pose (LiDAR, map frame), averaged with the GPS
   uint32_t _gzBadSince = 0, _gzLastJump = 0;
   char _gzMsg[72] = "GPS zones: -";
   bool _gzLegXY(uint8_t leg, float qx, float qy, float& d) const;   // distance of a point to the taught path of a leg
