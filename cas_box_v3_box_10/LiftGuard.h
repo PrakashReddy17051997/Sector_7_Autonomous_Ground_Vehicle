@@ -184,6 +184,14 @@ public:
   void apply(float& l, float& r) const { if (on && _lifted) { l = 0; r = 0; } }
 
   bool lifted() const { return on && _lifted; }
+  // 04.12. (log_086): carried to the start -> latched; Start / Resume did nothing for 33 s. The sketch calls this while a
+  // mission runs: the rover standing level and still (as for the card's Clear) = it was put down -> clear.
+  bool clearIfDown() {
+    if (!_lifted || !_canClear()) return false;
+    _lifted = false; _vUp = 0; _hUp = 0; _vMax = 0; _rise = false;
+    Serial.println("[lift] cleared: mission running, rover level and still");
+    return true;
+  }
   uint16_t wifiLifts() const { return _wifiN; }   // 01.12.: counts lifts (> wifiLiftM) and stops -> Wi-Fi on
   const char* why() const { return _why; }
 

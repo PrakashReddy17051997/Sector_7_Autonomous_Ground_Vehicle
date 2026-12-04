@@ -48,7 +48,7 @@ async function live(){try{L=await (await fetch('/route/live',{cache:'no-store'})
  $('rmInfo').textContent=!M?'loading map ...':(!L.mapOk?'map is from another teaching run - re-make RouteWebMap.h':
   (L.run?('leg '+(L.leg+1)+'/'+M.legs.length+'  '+(lg?lg[3]:'')+'  |  '+L.st+'  |  '+Math.round(100*L.frac)+' % of taught effort'
    +(L.lp===2?('  |  LiDAR located: '+L.ls.toFixed(1)+' / '+L.le.toFixed(1)+' m, '+L.off.toFixed(2)+' m off path (green)')
-    :(L.lp===1?'  |  LiDAR NOT located - leg rules (red = estimate)':''))):'route not started'));
+    :(L.lp===1?'  |  LiDAR NOT located - leg rules (red = estimate)':''))+(L.gz?'  |  '+L.gz:'')):'route not started'));
  draw();}catch(e){}}
 fetch('/route/map.json',{cache:'no-store'}).then(r=>r.json()).then(j=>{M=j;fitAll();draw();live();}).catch(()=>{$('rmInfo').textContent='no route map on the box';});
 $('rmAll').onclick=()=>{follow=false;if(M)fitAll();draw();};$('rmFol').onclick=()=>{follow=true;draw();};$('rmScan').onchange=draw;

@@ -228,6 +228,13 @@ public:
   float maxApproachDeg = 15.0f;
   float wallTolDeg = 20.0f;   // a wall line counts only if it runs within this of the leg direction
   float anchorGain = 0.05f;   // heading correction from the wall, per scan
+  // 04.12. (logs 085 / 087, leg 9 along building K): leg 8 ends 4-6 m from the K wall, the wall line is only measured up
+  // to 3 m (WallFollow), so leg 9 held the gyro heading and ran 4 -> 6 m off the wall. On wallSeekLegs, while no wall line
+  // is measured, the rover heads towards the wall side (up to wallSeekMaxDeg, aim wallSeekLookM ahead) from the median
+  // LiDAR distance on that side (0.3-8 m, +-20 deg) until the wall line is measured; then the normal wall following at
+  // the leg's dSet (leg 9: 1.0 m, was 2.1 m).
+  uint32_t wallSeekLegs = (1u << 8);
+  float wallSeekMaxDeg = 25.0f, wallSeekLookM = 3.0f;
   float avoidEnterM = 0.70f;  // corridor ahead shorter -> obstacle handling
   float avoidFreeM = 1.20f;
   bool autoAdvance = true;    // landmark not found -> go on with the next leg by itself (no pause)
@@ -414,6 +421,14 @@ public:
   float gzRadiusM = 8.0f, gzMarginM = 2.0f, gzMapRotDeg = -1.0f, gzLeg9LenM = 20.0f, gzMaxHdop = 2.5f;
   uint8_t gzMinSats = 5;
   uint32_t gzHoldMs = 3000, gzCooldownMs = 20000;
+  // 04.12. (Prakash): GPS = VERIFICATION, never a switch on its own. A mismatch that holds gzHoldMs -> the rover STOPS
+  // for gzVerifyMs and averages the GPS. Still the wrong zone -> LiDAR check: full-circle scan match round the GPS point on
+  // each candidate leg of that zone (+-gzSearchM). The leg switches only if a candidate matches with >= gzLidarScore,
+  // gzLidarMargin better than the current leg, and within gzHeadTolDeg of the gyro heading. Otherwise: warning only
+  // ("GPS says ..., LiDAR keeps leg N"), drive on. gzSwitch = false: never switch, warnings only.
+  bool gzSwitch = true;
+  uint32_t gzVerifyMs = 2500;
+  float gzSearchM = 1.5f, gzLidarScore = 0.6f, gzLidarMargin = 0.15f, gzHeadTolDeg = 30.0f;
   const char* gzText() const { return _gzMsg; }
   float cornerTurnDeg = 60;       // 04.12.: path this far off (good match) -> corner turn even right after a bend (log_080)
   float gapRollMaxDeg = 22;       // heading error given to the controller while avoiding (< pivotDeg: rolls)
@@ -540,6 +555,7 @@ private:
   void _step(const Sensors& s, const WallFollow& wf);
   void _nextLeg(const Sensors& s, const char* how);
   bool _wallNow(const Sensors& s, const WallFollow& wf, int8_t side, float& d, float& dirYaw, float& rms, uint8_t& pts) const;
+  bool _sideDist(const Sensors& s, int8_t side, float& d) const;   // 04.12.: median LiDAR distance on that side (wall seek)
   float _corridor(const Sensors& s, float phiDeg, float half, float look) const;
   float _front(const Sensors& s) const;
   float _scanChangeCm(const Sensors& s) const;
@@ -577,11 +593,15 @@ private:
   double _gzLat0 = 0, _gzLon0 = 0; float _gzE0 = 0, _gzN0 = 0, _gzMapX0 = 0, _gzMapY0 = 0;
   float _gzPx = 0, _gzPy = 0; uint8_t _gzPn = 0;   // measured start pose (LiDAR, map frame), averaged with the GPS
   uint32_t _gzBadSince = 0, _gzLastJump = 0;
+  uint32_t _gzVerMs = 0;           // 04.12.: != 0 = stopped, verifying a GPS zone mismatch
+  float _gzVe = 0, _gzVnn = 0; uint8_t _gzVc = 0;
+  void _gzVerify(const Sensors& s, uint32_t now);
+  public: bool gzVerifying() const { return _gzVerMs != 0; } private:
   char _gzMsg[72] = "GPS zones: -";
   bool _gzLegXY(uint8_t leg, float qx, float qy, float& d) const;   // distance of a point to the taught path of a leg
   void _gzBuild(uint8_t startLeg);
   void _gzStep(const Sensors& s, uint32_t now);
-  void _jumpToLeg(const Sensors& s, uint8_t k, float qx, float qy, const char* why);   // 27.11. (log_069): distance counted from the end of the leg's turn
+  void _jumpToLeg(const Sensors& s, uint8_t k, float qx, float qy, const char* why, const float* legPose = nullptr);   // 27.11. (log_069): distance counted from the end of the leg's turn
   float _curveBase = 0;     // 27.11.: route yaw of that leg frame's x axis
   float _curveYaw(const Sensors& s, float aheadM);
   float _curveDist() const;

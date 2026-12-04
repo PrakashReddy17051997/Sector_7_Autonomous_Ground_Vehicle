@@ -103,5 +103,6 @@ private:
   float _liveFrac = 0, _liveRy = 0;
   uint8_t _liveLp = 0;            // local path: 0 off, 1 on but not locked, 2 locked
   float _liveWx = 0, _liveWy = 0, _liveGx = 0, _liveGy = 0, _liveGth = 0, _liveLs = 0, _liveLe = 0, _liveOff = 0;
+  char _liveGz[72] = "";   // 04.12.: GPS zone check text (route.gzText) for the Route map card
   uint16_t _liveScan[Sensors::kLidarPoints] = {0};
 };

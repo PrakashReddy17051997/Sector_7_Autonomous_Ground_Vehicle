@@ -28,7 +28,7 @@ static const RouteFollow::Leg kRoute[] = {
   // ahead (stop 1.2 m), then PARK: turn right in 90 deg steps (forward / reverse curves) until the nose points 180 deg
   // away from that wall, roll 0.2 m into the open area (RouteFollow::parkLegs).
   {RouteFollow::HOLD, -1, RouteFollow::END_EFFORT, 0.00f,     -127.8f, 0.00f,   8.5f, 0.75f, 0.0000000, 0.0000000, 1, 0, 0, "M50-M62 arc round the pole to K corner"},  // 8
-  {RouteFollow::WALL, -1, RouteFollow::END_FRONT, 1.20f,     -183.6f, 2.10f,  25.0f, 0.70f, 0.0000000, 0.0000000, 1, 0, 0, "M62-M71 K wall, straight to the wall"},  // 9
+  {RouteFollow::WALL, -1, RouteFollow::END_FRONT, 1.20f,     -183.6f, 1.00f,  25.0f, 0.70f, 0.0000000, 0.0000000, 1, 0, 0, "M62-M71 K wall, straight to the wall"},  // 9   // 04.12.: wall 1.0 m (was 2.10)
   {RouteFollow::HOLD, -1, RouteFollow::END_EFFORT, 0.00f,     -362.6f, 0.00f,   0.2f, 0.75f, 0.0000000, 0.0000000, 1, 0, 0, "M71 park: nose 180 deg off the wall"},  // 10
 };
 
@@ -198,7 +198,7 @@ bool RouteFollow::_gzLegXY(uint8_t leg, float qx, float qy, float& d) const {
 }
 
 void RouteFollow::_gzBuild(uint8_t startLeg) {
-  _gzReady = _gzRef = false; _gzN = 0; _gzBadSince = 0; _gzLastJump = 0; _gzE0 = _gzN0 = 0;
+  _gzReady = _gzRef = false; _gzN = 0; _gzBadSince = 0; _gzLastJump = 0; _gzE0 = _gzN0 = 0; _gzVerMs = 0;
   _gzPx = _gzPy = 0; _gzPn = 0;
   snprintf(_gzMsg, sizeof(_gzMsg), "GPS zones: off");
   if (!gpsZones || !_lpOn || _lp.legs() < 8 || kN < 10) return;
@@ -226,6 +226,7 @@ void RouteFollow::_gzBuild(uint8_t startLeg) {
 
 void RouteFollow::_gzStep(const Sensors& s, uint32_t now) {
   if (!gpsZones || !_gzReady) return;
+  if (_gzVerMs) { _gzVerify(s, now); return; }
   const bool good = s.gpsFix() && s.sats() >= gzMinSats && s.hdop() > 0 && s.hdop() <= gzMaxHdop;
   if (!_gzRef) {                                   // link GPS <-> map at the start (rover still at its start point)
     if (good && _eff < 0.3f) {
@@ -270,20 +271,76 @@ void RouteFollow::_gzStep(const Sensors& s, uint32_t now) {
   if ((_gzAllow[z1] >> _i) & 1u) { _gzBadSince = 0; return; }
   if (_gzBadSince == 0) _gzBadSince = now ? now : 1;
   if (now - _gzBadSince < gzHoldMs || (_gzLastJump && now - _gzLastJump < gzCooldownMs)) return;
-  uint8_t best = 0xFF; float bd = 1e9f;
-  for (uint8_t k = 0; k < kN && k < 16; k++) {
-    if (!((_gzAllow[z1] >> k) & 1u)) continue;
-    float d; if (_gzLegXY(k, qx, qy, d) && d < bd) { bd = d; best = k; }
+  // 04.12.: no switch on the GPS alone - stop, average the GPS, then let the LiDAR decide (_gzVerify)
+  _gzVerMs = now ? now : 1; _gzVe = _gzVnn = 0; _gzVc = 0;
+  _l = _r = 0;
+  snprintf(_gzMsg, sizeof(_gzMsg), "GPS zone %c: leg %u does not fit - stop, checking", 'A' + z1, (unsigned)(_i + 1));
+  Serial.printf("[gpszone] zone %c (%.1f m) does not fit leg %u for %.1f s -> stop and check\n", 'A' + z1, d1,
+                (unsigned)(_i + 1), (now - _gzBadSince) / 1000.0f);
+}
+
+// 04.12.: the rover stands: average the GPS for gzVerifyMs, then confirm with the LiDAR before any leg switch
+void RouteFollow::_gzVerify(const Sensors& s, uint32_t now) {
+  const bool good = s.gpsFix() && s.sats() >= gzMinSats && s.hdop() > 0 && s.hdop() <= gzMaxHdop;
+  if (good) {
+    float e, n; enu(_gzLat0, _gzLon0, s.lat(), s.lon(), e, n);
+    _gzVe += e - _gzE0; _gzVnn += n - _gzN0; if (_gzVc < 255) _gzVc++;
   }
-  if (best == 0xFF || best == _i) return;
-  _endCode = 9;   // 04.12.: leg switched by the GPS zone check (drive log)
-  char why[48]; snprintf(why, sizeof(why), "GPS zone %c: leg %u -> %u", 'A' + z1, (unsigned)(_i + 1), (unsigned)(best + 1));
-  _jumpToLeg(s, best, qx, qy, why);
+  if (now - _gzVerMs < gzVerifyMs) return;
+  _gzVerMs = 0; _gzLastJump = now ? now : 1; _gzBadSince = 0;   // one check, then the cool-down
+  if (_gzVc < 3) {
+    snprintf(_gzMsg, sizeof(_gzMsg), "GPS zone check: no good GPS while standing - leg %u kept", (unsigned)(_i + 1));
+    Serial.printf("[gpszone] %s\n", _gzMsg); return;
+  }
+  const float e = _gzVe / _gzVc, n = _gzVnn / _gzVc, r = -gzMapRotDeg * DEG_TO_RAD;
+  const float qx = _gzMapX0 + cosf(r) * e - sinf(r) * n, qy = _gzMapY0 + sinf(r) * e + cosf(r) * n;
+  int8_t z1 = -1; float d1 = 1e9f, d2 = 1e9f;
+  for (uint8_t z = 0; z < kGz; z++) {
+    const float d = sqrtf((_gzX[z] - qx) * (_gzX[z] - qx) + (_gzY[z] - qy) * (_gzY[z] - qy));
+    if (d < d1) { d2 = d1; d1 = d; z1 = (int8_t)z; } else if (d < d2) d2 = d;
+  }
+  if (z1 < 0 || d1 > gzRadiusM || d2 < d1 + gzMarginM || ((_gzAllow[z1] >> _i) & 1u)) {
+    snprintf(_gzMsg, sizeof(_gzMsg), "GPS zone check: averaged GPS fits leg %u - kept", (unsigned)(_i + 1));
+    Serial.printf("[gpszone] %s\n", _gzMsg); return;
+  }
+  // LiDAR: the current leg round its own pose, the candidate legs round the GPS point
+  uint16_t scan[Sensors::kLidarPoints];
+  for (uint8_t k = 0; k < Sensors::kLidarPoints; k++) scan[k] = s.lidarCm(k);
+  const float ry = routeYaw(s);
+  float curSc = -1, x, y, th, b, sec;
+  if (_lpOn && _i < _lp.legs() && _lp.leg() == _i && _lp.alignSearchAt(scan, _i, _lp.x(), _lp.y(), 1.0f, x, y, th, b, sec))
+    curSc = b;
+  int8_t bestK = -1; float bestSc = -1, bp[3] = {0, 0, 0};
+  uint8_t tried = 0;
+  for (uint8_t k = 0; k < kN && k < 16 && tried < 3; k++) {
+    if (k == _i || !((_gzAllow[z1] >> k) & 1u) || !_lpOn || k >= _lp.legs()) continue;   // legs 9 / 10: no map -> no LiDAR proof
+    const uint16_t np = _lp.legPathN(k);
+    uint16_t bi = 0; float bd = 1e9f;
+    for (uint16_t j = 0; j < np; j++) { float mx, my; _lp.legPathMap(k, j, mx, my); const float d = (mx - qx) * (mx - qx) + (my - qy) * (my - qy); if (d < bd) { bd = d; bi = j; } }
+    if (sqrtf(bd) > gzRadiusM) continue;
+    tried++;
+    float cx, cy; _lp.legPathLocal(k, bi, cx, cy);
+    if (!_lp.alignSearchAt(scan, k, cx, cy, gzSearchM, x, y, th, b, sec)) continue;
+    const float headErr = fabsf(_wrap(th * RAD_TO_DEG - _wrap(ry - leg(k).ref)));
+    Serial.printf("[gpszone] LiDAR on leg %u: score %.2f (2nd %.2f), heading %.0f deg off the gyro\n", (unsigned)(k + 1), b, sec, headErr);
+    if (headErr > gzHeadTolDeg) continue;
+    if (b > bestSc) { bestSc = b; bestK = (int8_t)k; bp[0] = x; bp[1] = y; bp[2] = th; }
+  }
+  Serial.printf("[gpszone] zone %c: current leg %u LiDAR %.2f, best other leg %d LiDAR %.2f\n", 'A' + z1, (unsigned)(_i + 1), curSc,
+                bestK >= 0 ? bestK + 1 : 0, bestSc);
+  if (gzSwitch && bestK >= 0 && bestSc >= gzLidarScore && bestSc >= curSc + gzLidarMargin) {
+    _endCode = 9;   // drive log: leg switched by the GPS zone check (LiDAR confirmed)
+    char why[56]; snprintf(why, sizeof(why), "GPS zone %c + LiDAR %.2f: leg %u -> %u", 'A' + z1, bestSc, (unsigned)(_i + 1), (unsigned)(bestK + 1));
+    _jumpToLeg(s, (uint8_t)bestK, qx, qy, why, bp);
+    return;
+  }
+  snprintf(_gzMsg, sizeof(_gzMsg), "WARNING GPS zone %c, LiDAR keeps leg %u (%.2f vs %.2f)", 'A' + z1, (unsigned)(_i + 1), curSc, bestSc);
+  Serial.printf("[gpszone] %s\n", _gzMsg);
 }
 
 // switch the route to leg k (GPS zone): like a leg hand-over, but the localizer gets the pose from the GPS (map frame q,
 // heading from the gyro: the leg frame's x axis has route yaw = the leg ref, as in the start alignment)
-void RouteFollow::_jumpToLeg(const Sensors& s, uint8_t k, float qx, float qy, const char* why) {
+void RouteFollow::_jumpToLeg(const Sensors& s, uint8_t k, float qx, float qy, const char* why, const float* legPose) {
   Serial.printf("[route] %s (map %.1f %.1f)\n", why, qx, qy);
   snprintf(_endInfo, sizeof(_endInfo), "leg %u: %s", (unsigned)(_i + 1), why);
   _i = k;
@@ -298,7 +355,8 @@ void RouteFollow::_jumpToLeg(const Sensors& s, uint8_t k, float qx, float qy, co
     float ox, oy, oth; _lp.legOrigin(_i, ox, oy, oth);
     const float dx = qx - ox, dy = qy - oy, c = cosf(-oth), sn = sinf(-oth);
     _lp.begin(_i);
-    _lp.setPose(c * dx - sn * dy, sn * dx + c * dy, _wrap(routeYaw(s) - _cur().ref) * DEG_TO_RAD);
+    if (legPose) _lp.setPose(legPose[0], legPose[1], legPose[2]);   // 04.12.: the LiDAR-confirmed pose
+    else _lp.setPose(c * dx - sn * dy, sn * dx + c * dy, _wrap(routeYaw(s) - _cur().ref) * DEG_TO_RAD);
     _lpYawPrev = s.yawDeg();
   }
   if ((parkLegs >> _i) & 1u) { _startTurn = true; _startRounds = 0; _stepTgt = NAN; _settleMs = 0; _netM = 0; }
@@ -399,6 +457,24 @@ void RouteFollow::steer(const Sensors& s, const WallFollow& wf, float& l, float&
 }
 
 // ---------------------------------------------------------------------------------------------
+
+// 04.12.: median distance (m) of the LiDAR points within +-20 deg of the side direction, 0.3-8 m, measured across the
+// rover (r * |sin|) - a rough wall distance beyond the 3 m of WallFollow (leg 9: the K wall 4-6 m away)
+bool RouteFollow::_sideDist(const Sensors& s, int8_t side, float& d) const {
+  float v[12]; uint8_t n = 0;
+  const float c = side < 0 ? 270.0f : 90.0f;   // LiDAR bins clockwise from the front: left = 270 deg
+  for (uint8_t k = 0; k < Sensors::kLidarPoints && n < 12; k++) {
+    const float deg = k * 4.0f + 2.0f;
+    if (fabsf(_wrap(deg - c)) > 20.0f) continue;
+    const uint16_t cm = s.lidarCm(k);
+    if (cm < 30 || cm > 800) continue;
+    v[n++] = cm / 100.0f * fabsf(sinf(deg * DEG_TO_RAD));
+  }
+  if (n < 4) return false;
+  for (uint8_t x = 1; x < n; x++) for (uint8_t q = x; q > 0 && v[q - 1] > v[q]; q--) { const float t = v[q]; v[q] = v[q - 1]; v[q - 1] = t; }
+  d = (n & 1) ? v[n / 2] : 0.5f * (v[n / 2 - 1] + v[n / 2]);
+  return true;
+}
 
 bool RouteFollow::_wallNow(const Sensors& s, const WallFollow& wf, int8_t side, float& d, float& dirYaw,
                            float& rms, uint8_t& pts) const {
@@ -677,6 +753,7 @@ void RouteFollow::_step(const Sensors& s, const WallFollow& wf) {
   _stepRy = ry;
   if (_state == TURN || _state == DRIVE || _state == AVOID) _gzStep(s, now);   // 04.12.: GPS zone cross-check
   if (_cur().name != L.name) return;                                           // the zone check switched the leg
+  if (_gzVerMs) { _l = _r = 0; return; }                                       // 04.12.: stopped for the GPS / LiDAR check
   // 26.11.: per-leg level - median pitch / roll of the first relevelS of driving, taken only when steady
   if (!_lvDone && _state == DRIVE) {
     const uint8_t need = (uint8_t)_clamp(relevelS * 4.0f + 0.5f, 3.0f, 8.0f);   // 4 Hz steps
@@ -1027,6 +1104,12 @@ void RouteFollow::_step(const Sensors& s, const WallFollow& wf) {
         const float app = _clamp(atan2f(d - L.dSet, lookAheadM) * RAD_TO_DEG, -maxApproachDeg, maxApproachDeg);
         yawDes = wy + (L.side < 0 ? app : -app);
         if (rms < 0.04f && pts >= 8) _off = _wrap(_off + _clamp(anchorGain * _wrap(L.ref - wy), -0.5f, 0.5f));
+      } else if (L.kind == WALL && ((wallSeekLegs >> _i) & 1u)) {   // 04.12.: no wall line yet -> head towards that side
+        float dl;
+        if (_sideDist(s, L.side, dl) && dl > L.dSet + 0.3f) {
+          const float app = _clamp(atan2f(dl - L.dSet, wallSeekLookM) * RAD_TO_DEG, 0.0f, wallSeekMaxDeg);
+          yawDes = _wrap(L.ref + (L.side < 0 ? app : -app));
+        }
       } else if (L.kind == HOLD && L.gpsAssist && !L.gpsBlind && gpsGood(s)) {
         float e, n;
         enu(s.lat(), s.lon(), L.lat, L.lon, e, n);
