@@ -251,11 +251,11 @@ void LocalLocalizer::_relocate(const float* px, const float* py, int n) {
   float hx[(kN + 1) / 2], hy[(kN + 1) / 2];   // every 2nd point (stack: loop task)
   int hn = 0;
   for (int k = 0; k < n; k += 2) { hx[hn] = px[k]; hy[hn] = py[k]; hn++; }
-  const int span = 12;  // 3 m / 0.25 m
+  const int back = (int)(relocBackM / kStep + 0.5f), ahead = (int)(relocAheadM / kStep + 0.5f);  // 04.12. (log_081)
   Best top[kRelocTop], pri[kRelocTop];   // best coarse poses and the path pose each one started from (prior)
   for (int k = 0; k < kRelocTop; k++) top[k] = pri[k] = Best{0, 0, 0, -1e9f};
-  const int q0 = (int)_pi - span < 0 ? 0 : (int)_pi - span;
-  const int q1 = (int)_pi + span + 1 < (int)L.nPath ? (int)_pi + span + 1 : (int)L.nPath;
+  const int q0 = (int)_pi - back < 0 ? 0 : (int)_pi - back;
+  const int q1 = (int)_pi + ahead + 1 < (int)L.nPath ? (int)_pi + ahead + 1 : (int)L.nPath;
   for (int q = q0; q < q1; q += 2) {
     const int qa = q + 1 < L.nPath ? q + 1 : L.nPath - 1, qb = q - 1 > 0 ? q - 1 : 0;
     const float ax = (L.path[2 * qa] - L.path[2 * qb]) * 0.01f, ay = (L.path[2 * qa + 1] - L.path[2 * qb + 1]) * 0.01f;

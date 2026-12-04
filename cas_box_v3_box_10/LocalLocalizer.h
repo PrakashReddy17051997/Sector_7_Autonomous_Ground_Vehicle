@@ -29,6 +29,11 @@ public:
   float kSpeed = 1.0f;          // m/s per forward command (LiDAR-measured, log_012)
   float accept = 0.35f, acceptReloc = 0.45f;
   float relocOffM = 1.0f;       // further off the taught path -> relocate onto it (v4: RouteFollow widens it during a detour)
+  // 04.12. (log_081): relocation window along the path, behind / ahead of the current path point. Was +-3 m: in the
+  // look-alike corridor of leg 1 the pose fell behind (low score) and the relocation jumped BACK 2-3 m three times,
+  // the localizer said 6.6 of 19.5 m while the rover stood at the ramp 1 corner -> no right turn. The rover drives
+  // forward, so search little behind and further ahead. Replay logs 073-081 legs 1-6: never worse, fixes 081 leg 1.
+  float relocBackM = 1.0f, relocAheadM = 4.0f;
   float thPrior = 40.0f;        // score per rad^2 of heading change against the gyro (2 deg = 0.05, 4 deg = 0.2)
 
   bool hasMap() const;
