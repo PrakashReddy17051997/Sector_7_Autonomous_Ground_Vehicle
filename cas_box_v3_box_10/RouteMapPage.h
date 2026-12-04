@@ -50,7 +50,7 @@ async function live(){try{L=await (await fetch('/route/live',{cache:'no-store'})
    +(L.lp===2?('  |  LiDAR located: '+L.ls.toFixed(1)+' / '+L.le.toFixed(1)+' m, '+L.off.toFixed(2)+' m off path (green)')
     :(L.lp===1?'  |  LiDAR NOT located - leg rules (red = estimate)':''))):'route not started'));
  draw();}catch(e){}}
-fetch('/route/map.json',{cache:'force-cache'}).then(r=>r.json()).then(j=>{M=j;fitAll();draw();live();}).catch(()=>{$('rmInfo').textContent='no route map on the box';});
+fetch('/route/map.json',{cache:'no-store'}).then(r=>r.json()).then(j=>{M=j;fitAll();draw();live();}).catch(()=>{$('rmInfo').textContent='no route map on the box';});
 $('rmAll').onclick=()=>{follow=false;if(M)fitAll();draw();};$('rmFol').onclick=()=>{follow=true;draw();};$('rmScan').onchange=draw;
 let drag=null;cv.onpointerdown=e=>{drag=[e.clientX,e.clientY];follow=false;};window.addEventListener('pointerup',()=>drag=null);
 cv.onpointermove=e=>{if(!drag||!view)return;const k=Math.min(cv.clientWidth,cv.clientHeight)/view.span;view.cx-=(e.clientX-drag[0])/k;view.cy+=(e.clientY-drag[1])/k;drag=[e.clientX,e.clientY];draw();};
