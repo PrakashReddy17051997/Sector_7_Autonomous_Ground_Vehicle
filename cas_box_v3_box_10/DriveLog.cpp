@@ -172,7 +172,7 @@ void DriveLog::_start() {
 
   LogHeader h;
   memcpy(h.magic, "CASLOG", 6);
-  h.version = 3;
+  h.version = 4;   // 04.12.: + GPS fields (DriveLog.h LogRecord)
   h.lidarPoints = Sensors::kLidarPoints;
   h.recordSize = sizeof(LogRecord);
   h.periodMs = kPeriodMs;
@@ -291,6 +291,14 @@ void DriveLog::_fill(LogRecord& r, const Sensors& s, const Sample& d) const {
   r.batteryX100 = toU16(lroundf(d.batteryV * 100.0f));
   for (uint8_t i = 0; i < 5; i++) r.usCm[i] = toU16(s.usCm(i));
   for (uint8_t i = 0; i < Sensors::kLidarPoints; i++) r.lidarCm[i] = s.lidarCm(i);
+  // v4 (04.12.): GPS in its own fields
+  r.gLatE7 = (int32_t)llround(s.lat() * 1e7);
+  r.gLonE7 = (int32_t)llround(s.lon() * 1e7);
+  r.gHdopX100 = toU16(lroundf(s.hdop() * 100.0f));
+  r.gSats = (uint8_t)constrain(s.sats(), 0, 255);
+  const uint32_t ch = s.gpsChars();
+  r.gFlags = (s.gpsFix() ? 1 : 0) | (ch != _gpsCharsSeen ? 2 : 0);
+  _gpsCharsSeen = ch;
 }
 
 // Runs in the web task. The file list is read only while no log is being written.

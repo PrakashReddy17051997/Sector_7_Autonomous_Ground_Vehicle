@@ -56,6 +56,7 @@ public:
   double lon() const { return _lon; }
   int sats() const { return _sats; }
   float hdop() const { return _hdop; }
+  uint32_t gpsChars() const { return _gpsChars; }   // 04.12.: NMEA characters received (0 = module silent)
 
 private:
   void _snapshotLidar();
