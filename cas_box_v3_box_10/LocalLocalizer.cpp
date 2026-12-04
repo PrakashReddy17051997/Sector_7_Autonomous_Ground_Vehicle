@@ -44,6 +44,11 @@ bool LocalLocalizer::legOrigin(uint8_t leg, float& x, float& y, float& th) const
   return true;
 }
 uint16_t LocalLocalizer::legPathN(uint8_t leg) const { return leg < kLegs ? kLeg[leg].nPath : 0; }
+void LocalLocalizer::legPathLocal(uint8_t leg, uint16_t i, float& x, float& y) const {
+  x = y = 0;
+  if (leg >= kLegs || i >= kLeg[leg].nPath) return;
+  x = kLeg[leg].path[2 * i] * 0.01f; y = kLeg[leg].path[2 * i + 1] * 0.01f;
+}
 void LocalLocalizer::legPathMap(uint8_t leg, uint16_t i, float& x, float& y) const {
   x = y = 0;
   if (leg >= kLegs || i >= kLeg[leg].nPath) return;
@@ -441,6 +446,11 @@ void LocalLocalizer::global(float& gx, float& gy, float& gth) const {
 // ---- v3: start align ---------------------------------------------------------------------------
 bool LocalLocalizer::alignSearch(const uint16_t* scanCm, uint8_t leg, float maxOffM, float& ox, float& oy,
                                  float& oth, float& best, float& second) const {
+  return alignSearchAt(scanCm, leg, 0.0f, 0.0f, maxOffM, ox, oy, oth, best, second);
+}
+
+bool LocalLocalizer::alignSearchAt(const uint16_t* scanCm, uint8_t leg, float cx, float cy, float maxOffM, float& ox,
+                                   float& oy, float& oth, float& best, float& second) const {
   // all directions (the operator may stand anywhere; a few wrong points only lower the score a bit)
   float px[kN], py[kN];
   int n = 0;
@@ -472,8 +482,8 @@ bool LocalLocalizer::alignSearch(const uint16_t* scanCm, uint8_t leg, float maxO
     const float th = (t * 4 - 180) * kDeg;
     sc[t] = -9; bx[t] = by[t] = 0;
     for (int ix = -nh; ix <= nh; ix++) for (int iy = -nh; iy <= nh; iy++) {
-      const float v = tmp.scoreAt(hx, hy, hn, ix * 0.2f, iy * 0.2f, th) - pen * (ix * ix + iy * iy) * 0.04f;
-      if (v > sc[t]) { sc[t] = v; bx[t] = ix * 0.2f; by[t] = iy * 0.2f; }
+      const float v = tmp.scoreAt(hx, hy, hn, cx + ix * 0.2f, cy + iy * 0.2f, th) - pen * (ix * ix + iy * iy) * 0.04f;
+      if (v > sc[t]) { sc[t] = v; bx[t] = cx + ix * 0.2f; by[t] = cy + iy * 0.2f; }
     }
   }
   int tb = 0;

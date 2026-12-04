@@ -48,6 +48,9 @@ public:
   // call setPose() to take it. ~0.1-0.2 s on the ESP32 (once, at the start).
   bool alignSearch(const uint16_t* scanCm, uint8_t leg, float maxOffM, float& x, float& y, float& th,
                    float& best, float& second) const;
+  // 04.12. (GPS zone check): the same search round any point (cx, cy) of the leg frame (alignSearch = round 0, 0)
+  bool alignSearchAt(const uint16_t* scanCm, uint8_t leg, float cx, float cy, float maxOffM, float& x, float& y,
+                     float& th, float& best, float& second) const;
   float alignMinScore = 0.45f, alignMinMargin = 0.06f;
   void setPose(float x, float y, float th);   // take a pose (after alignSearch); next match is narrow
   bool atEnd() const { return _atEnd; }
@@ -67,6 +70,7 @@ public:
   bool legOrigin(uint8_t leg, float& x, float& y, float& th) const;
   uint16_t legPathN(uint8_t leg) const;
   void legPathMap(uint8_t leg, uint16_t i, float& x, float& y) const;
+  void legPathLocal(uint8_t leg, uint16_t i, float& x, float& y) const;   // 04.12.: path point i in the leg's own frame
   float off() const { return _off; }      // m from the taught path
   float score() const { return _score; }
   bool ok() const { return _ok; }         // this scan matched

@@ -399,6 +399,17 @@ public:
   float gzRadiusM = 8.0f, gzMarginM = 2.0f, gzMapRotDeg = -1.0f, gzLeg9LenM = 20.0f, gzMaxHdop = 2.5f;
   uint8_t gzMinSats = 5;
   uint32_t gzHoldMs = 3000, gzCooldownMs = 20000;
+  // 04.12. (Prakash): log_073 driving, the GPS only as a CROSS-CHECK WHEN THE LIDAR MATCH IS BAD. While the localizer is
+  // locked on this leg with score >= gzGoodScore the GPS is ignored (text only). Otherwise a zone mismatch that holds
+  // gzHoldMs -> STOP for gzVerifyMs, average the GPS; still the wrong zone -> LiDAR check round the GPS point on each
+  // candidate leg (+-gzSearchM, full circle): switch only if a candidate scores >= gzLidarScore, gzLidarMargin better
+  // than the current leg and within gzHeadTolDeg of the gyro heading (pose from the LiDAR); else a warning, drive on.
+  // gzSwitch = false: warnings only.
+  float gzGoodScore = 0.5f;
+  bool gzSwitch = true;
+  uint32_t gzVerifyMs = 2500;
+  float gzSearchM = 1.5f, gzLidarScore = 0.6f, gzLidarMargin = 0.15f, gzHeadTolDeg = 30.0f;
+  bool gzVerifying() const { return _gzVerMs != 0; }
   const char* gzText() const { return _gzMsg; }
   float gapRollMaxDeg = 22;       // heading error given to the controller while avoiding (< pivotDeg: rolls)
   float gapRetDegPerM = 30, gapRetMaxDeg = 15;   // back to the line (legs without the taught path)
@@ -560,11 +571,13 @@ private:
   double _gzLat0 = 0, _gzLon0 = 0; float _gzE0 = 0, _gzN0 = 0, _gzMapX0 = 0, _gzMapY0 = 0;
   float _gzPx = 0, _gzPy = 0; uint8_t _gzPn = 0;   // measured start pose (LiDAR, map frame), averaged with the GPS
   uint32_t _gzBadSince = 0, _gzLastJump = 0;
+  uint32_t _gzVerMs = 0; float _gzVe = 0, _gzVnn = 0; uint8_t _gzVc = 0;   // 04.12.: stopped, verifying
+  void _gzVerify(const Sensors& s, uint32_t now);
   char _gzMsg[72] = "GPS zones: -";
   bool _gzLegXY(uint8_t leg, float qx, float qy, float& d) const;   // distance of a point to the taught path of a leg
   void _gzBuild(uint8_t startLeg);
   void _gzStep(const Sensors& s, uint32_t now);
-  void _jumpToLeg(const Sensors& s, uint8_t k, float qx, float qy, const char* why);
+  void _jumpToLeg(const Sensors& s, uint8_t k, float qx, float qy, const char* why, const float* legPose = nullptr);
   float _curveBase = 0;     // 27.11.: route yaw of that leg frame's x axis
   float _curveYaw(const Sensors& s, float aheadM);
   float _curveDist() const;
@@ -587,6 +600,11 @@ public:
   enum Why : uint8_t { WHY_NONE = 0, WHY_ROLL = 1, WHY_TAP = 2, WHY_SETTLE = 3, WHY_STAND = 4, WHY_STEP = 5 };
   uint8_t why() const { return _why; }
   float ctrlErrDeg() const { return _ctrlErr; }   // heading error the controller works on (+ = left)
+  // 04.12. (log v4): steering mode and why the last leg ended, for the drive log
+  bool pathSteerNow() const { return active() && _pathSteer(); }   // true = steers on the LiDAR path, false = gyro heading
+  uint8_t lastEndCode() const { return _endCode; }  // 0 none, 1 path end, 2 path last resort, 3 old rule landmark,
+                                                    // 4 old rule no landmark, 5 IMU curve length, 6 wall ahead, 7 scan,
+                                                    // 8 no end match, 9 GPS zone + LiDAR, 15 other
   float driftDegS() const { return _drift; }
   float boost() const { return active() ? _boost : 0.0f; }   // -> MotorShaper::boost every loop pass
   float progressCm() const { return _progCm; }               // median LiDAR change per 0.25 s (99 = unknown)
@@ -595,6 +613,7 @@ private:
   uint8_t _noProgN = 0;
   float _boost = 0, _progCm = 99;
   uint8_t _why = 0;
+  uint8_t _endCode = 0;   // 04.12.: see lastEndCode()
   float _ctrlErr = 0;
   // wall reading filter (median of 5)
   float _wyBuf[5], _dBuf[5];
