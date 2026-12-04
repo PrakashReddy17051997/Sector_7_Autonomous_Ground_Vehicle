@@ -91,6 +91,11 @@ public:
   float stillMs2 = 0.5f;   // ... and |a| below this ...
   uint32_t stillMs = 1500; // ... for this long
   float wifiLiftM = 0.40f;  // m: 01.12.: a rise this high (and > vMin) opens the Wi-Fi (no wheel stop below hLift)
+  // 04.12. (log_084): the bump at the crest of ramp 2 (pitch +6 -> -7 deg in 0.5 s) latched "lifted higher than any
+  // ramp" while the rover DROVE - wheels held at 0 for 130 s, the route only saw "obstacle - cannot get round". The
+  // height rule needs the rover standing: the sketch sets driving = wheels commanded in the last 2 s. Tipped (> tipDeg)
+  // stops in both cases.
+  bool driving = false;
 
   void begin(AsyncWebServer* server) {
     hLift = rampMaxM + marginM;
@@ -166,7 +171,7 @@ public:
 
     if (!on || _lifted) return;
     const char* why = nullptr;
-    if (_rise && _hUp > hLift && _vRise > vMin) why = "lifted higher than any ramp";
+    if (_rise && _hUp > hLift && _vRise > vMin && !driving) why = "lifted higher than any ramp";
     else if (fabsf(s.rollDeg()) > tipDeg || fabsf(s.pitchDeg()) > tipDeg) why = "tipped / held at an angle";
     if (why) {
       _lifted = true; _liftMs = now; _why = why; _count++; _wifiN++;
