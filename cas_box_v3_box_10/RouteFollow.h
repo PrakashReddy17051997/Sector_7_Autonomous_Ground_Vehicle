@@ -215,6 +215,14 @@ public:
   float maxApproachDeg = 15.0f;
   float wallTolDeg = 20.0f;   // a wall line counts only if it runs within this of the leg direction
   float anchorGain = 0.05f;   // heading correction from the wall, per scan
+  // 04.12. (logs 073 / 085 / 090): the gyro drifts 3-7 deg/min against the LiDAR heading while driving (0 standing). The
+  // route yaw offset was only corrected at the start, on wall lines and on landmark lines - over a path leg the error
+  // piles up and the next TURN / heading hold / IMU curve starts that much off (089: leg 2 turn ended 14 deg short).
+  // LiDAR anchor: while DRIVE, the match is good (score >= lpAnchorScore, not tilted) and LiDAR and gyro differ by less
+  // than lpAnchorMaxDeg, the offset is pulled to the LiDAR heading by lpAnchorGain per scan (max lpAnchorStepDeg).
+  bool lpAnchor = true;
+  float lpAnchorScore = 0.8f, lpAnchorGain = 0.05f, lpAnchorStepDeg = 0.3f, lpAnchorMaxDeg = 15.0f;
+  float lpAnchorSum() const { return _lpAnchorSum; }   // total correction on this leg (deg, for the log / replay)
   float avoidEnterM = 0.70f;  // corridor ahead shorter -> obstacle handling
   float avoidFreeM = 1.20f;
   bool autoAdvance = true;    // landmark not found -> go on with the next leg by itself (no pause)
@@ -614,6 +622,7 @@ private:
   float _boost = 0, _progCm = 99;
   uint8_t _why = 0;
   uint8_t _endCode = 0;   // 04.12.: see lastEndCode()
+  float _lpAnchorSum = 0;   // 04.12.: LiDAR heading anchor, sum on this leg
   float _ctrlErr = 0;
   // wall reading filter (median of 5)
   float _wyBuf[5], _dBuf[5];

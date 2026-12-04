@@ -692,6 +692,8 @@ void RouteFollow::_nextLeg(const Sensors& s, const char* how) {
     snprintf(_msg, sizeof(_msg), "route done (%s)%s", how, warn);
     return;
   }
+  Serial.printf("[route] leg %u: LiDAR heading anchor %+.1f deg on this leg\n", (unsigned)(_i + 1), _lpAnchorSum);
+  _lpAnchorSum = 0;
   _i++;
   _loc.beginLeg(_i);
   _eff = 0; _I = 0; _seen = _lostN = _foundN = _frN = 0; _lowN = 0; _pivoting = false; _yawDesInit = false;
@@ -755,6 +757,15 @@ void RouteFollow::_step(const Sensors& s, const WallFollow& wf) {
     _lp.step(_scan, dy, _lpEffAcc, fabsf(s.pitchDeg() - _pitchStart) >= 5.0f);   // 26.11.: start level (log_057)
     _lpEffAcc = 0;
     if (_lp.ok()) _lpOkMs = now;
+    // 04.12.: LiDAR heading anchor (see lpAnchor): route yaw = leg ref + heading in the leg frame (start-align convention)
+    if (lpAnchor && _state == DRIVE && _lp.ok() && _lp.leg() == _i && _lp.score() >= lpAnchorScore &&
+        fabsf(s.pitchDeg() - _pitchStart) < 5.0f && !((imuCurveLegs >> _i) & 1u)) {
+      const float err = _wrap(L.ref + _lp.th() * RAD_TO_DEG - routeYaw(s));
+      if (fabsf(err) < lpAnchorMaxDeg) {
+        const float d = _clamp(lpAnchorGain * err, -lpAnchorStepDeg, lpAnchorStepDeg);
+        _off = _wrap(_off + d); _lpAnchorSum += d;
+      }
+    }
     // 06.11. (replay of log_026): "path end" alone ended legs far too early - legs whose taught path is
     // only ~1 m (corners turned almost on the spot: legs 1, 3, 7, 11) ended at 2-25 % of their taught
     // distance, so the rover skipped the corner at building C. Now the path end counts only after
