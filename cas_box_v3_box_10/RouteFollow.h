@@ -386,6 +386,20 @@ public:
   float obsGapPastM = 0.8f;
   float gapLaneMaxM = 1.2f;       // narrow-gap lanes: sideways search range       // narrow-gap mode: the heading's strip must be free this far past the obstacle
   float gapEngageDeg = 30;        // avoidance only while the route direction is within this of the nose
+  // 04.12. GPS ZONES (cross-check of the leg, never steering). Five zones, two legs each: A = legs 1-2, B = 3-4,
+  // C = 5-6, D = 7-8, E = 9-10; the zone point = the taught end of the zone's 2nd leg (map frame, LocalPath.h; E = 9 m..
+  // gzLeg9LenM along leg 9). The map -> GPS link is made at the start of each run: the GPS at the start (averaged while
+  // the rover has not yet driven 0.3 m) = the start pose of the first leg; the map is turned by gzMapRotDeg to east /
+  // north (fit of the taught route onto the GPS tracks of logs 003/011/012/013: -3 .. +1 deg). A day-to-day GPS offset
+  // (up to ~20 m between the old logs) cancels this way. While the GPS is good (fix, >= gzMinSats, HDOP <= gzMaxHdop)
+  // and the rover is within gzRadiusM of one zone point (and gzMarginM closer than to any other): if the current leg
+  // is not one whose taught path passes that zone point (gzRadiusM + gzMarginM), for gzHoldMs -> the route switches to
+  // the nearest of those legs (pose from the GPS, then the LiDAR match). Not twice within gzCooldownMs.
+  bool gpsZones = true;
+  float gzRadiusM = 8.0f, gzMarginM = 2.0f, gzMapRotDeg = -1.0f, gzLeg9LenM = 20.0f, gzMaxHdop = 2.5f;
+  uint8_t gzMinSats = 5;
+  uint32_t gzHoldMs = 3000, gzCooldownMs = 20000;
+  const char* gzText() const { return _gzMsg; }
   float gapRollMaxDeg = 22;       // heading error given to the controller while avoiding (< pivotDeg: rolls)
   float gapRetDegPerM = 30, gapRetMaxDeg = 15;   // back to the line (legs without the taught path)
   float gapRevMaxM = 1.2f;        // close obstacle: backward curve at most this far
@@ -539,6 +553,17 @@ private:
   bool _peInit = false;
   int8_t _curveLeg = -1;    // 27.11.: leg the curve base belongs to
   int8_t _curveDriveLeg = -1; float _curveEff0 = 0;   // 27.11. (log_069): distance counted from the end of the leg's turn
+  // 04.12. GPS zones
+  static const uint8_t kGz = 5;
+  float _gzX[kGz] = {0}, _gzY[kGz] = {0}; uint16_t _gzAllow[kGz] = {0};
+  bool _gzReady = false, _gzRef = false; uint8_t _gzN = 0;
+  double _gzLat0 = 0, _gzLon0 = 0; float _gzE0 = 0, _gzN0 = 0, _gzMapX0 = 0, _gzMapY0 = 0;
+  uint32_t _gzBadSince = 0, _gzLastJump = 0;
+  char _gzMsg[72] = "GPS zones: -";
+  bool _gzLegXY(uint8_t leg, float qx, float qy, float& d) const;   // distance of a point to the taught path of a leg
+  void _gzBuild(uint8_t startLeg);
+  void _gzStep(const Sensors& s, uint32_t now);
+  void _jumpToLeg(const Sensors& s, uint8_t k, float qx, float qy, const char* why);
   float _curveBase = 0;     // 27.11.: route yaw of that leg frame's x axis
   float _curveYaw(const Sensors& s, float aheadM);
   float _curveDist() const;
