@@ -222,6 +222,7 @@ void Mission::pollRequests(const Sensors& s, WallFollow& wall, GpsNav& nav) {
       _liveLs = P.s(); _liveLe = P.sEnd(); _liveOff = P.off();
     }
     for (uint8_t i = 0; i < Sensors::kLidarPoints; i++) _liveScan[i] = s.lidarCm(i);
+    strlcpy(_liveGz, route.gzText(), sizeof(_liveGz));
     portEXIT_CRITICAL(&_mux);
   }
 }
@@ -235,6 +236,7 @@ String Mission::_liveJson() const {
   const uint8_t lp = _liveLp;
   const float wx = _liveWx, wy = _liveWy, gx = _liveGx, gy = _liveGy, gth = _liveGth, ls = _liveLs, le = _liveLe, off = _liveOff;
   memcpy(scan, _liveScan, sizeof(scan));
+  char gz[72]; strlcpy(gz, _liveGz, sizeof(gz));
   portEXIT_CRITICAL(&_mux);
   String j;
   j.reserve(680);
@@ -250,6 +252,7 @@ String Mission::_liveJson() const {
     j += ",\"gth\":"; j += String(gth * RAD_TO_DEG, 1);
     j += ",\"ls\":"; j += String(ls, 2); j += ",\"le\":"; j += String(le, 2); j += ",\"off\":"; j += String(off, 2);
   }
+  j += ",\"gz\":\""; for (const char* c = gz; *c; c++) if (*c != '"' && *c != '\\') j += *c; j += '"';   // 04.12.
   j += ",\"st\":\""; j += kRouteState[st < 7 ? st : 0];
   j += "\",\"scan\":[";
   for (uint8_t i = 0; i < Sensors::kLidarPoints; i++) { if (i) j += ','; j += (unsigned)scan[i]; }

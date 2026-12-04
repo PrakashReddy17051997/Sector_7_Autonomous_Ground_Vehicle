@@ -206,6 +206,9 @@ def derive(rec, decl_deg, heading_mode="gps"):
             d["hdop"] = rec["gHdopX100"] / 100.0; d["sats"] = rec["gSats"].astype(int)
             d["lat"] = lat; d["lon"] = lon
             d["gps_chars"] = ((rec["gFlags"] >> 1) & 1).astype(int)
+            d["path_steer"] = ((rec["gFlags"] >> 2) & 1).astype(int)   # 1 = LiDAR path, 0 = gyro heading
+            d["gps_check"] = ((rec["gFlags"] >> 3) & 1).astype(int)    # 1 = stopped for the GPS zone check
+            d["leg_end"] = (rec["gFlags"] >> 4).astype(int)            # why the last leg ended (RouteFollow::lastEndCode)
         else:
             d["hdop"] = np.zeros(len(rec)); d["sats"] = np.zeros(len(rec), int)
             d["lat"] = d["lon"] = np.zeros(len(rec))
@@ -248,7 +251,8 @@ def mark_events(d):
 
 
 DEBUG_COLS = ["lp_x", "lp_y", "lp_th", "carrot_err", "ctrl_err", "lp_score",
-              "dbg_tap", "dbg_settle", "dbg_kick", "dbg_step", "located"]
+              "dbg_tap", "dbg_settle", "dbg_kick", "dbg_step", "located",
+              "gps_chars", "path_steer", "gps_check", "leg_end"]   # v4 (04.12.)
 
 
 def write_csv(path, rec, d):

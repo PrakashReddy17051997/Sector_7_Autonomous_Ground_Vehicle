@@ -505,6 +505,7 @@ void loop() {
     smp.dbg = (w == RouteFollow::WHY_TAP ? 1 : 0) | (w == RouteFollow::WHY_SETTLE ? 2 : 0) |
               (shaper.kicking() ? 4 : 0) | (w == RouteFollow::WHY_STEP ? 8 : 0) | (rt.pathLocked() ? 16 : 0);
     smp.ctrlDeg = rt.ctrlErrDeg();
+    smp.steer = (rt.pathSteerNow() ? 1 : 0) | (rt.gzVerifying() ? 2 : 0) | (uint8_t)((rt.lastEndCode() & 15) << 4);   // 04.12. (log v4)
     if (rt.pathOn()) {
       const LocalLocalizer& P = rt.local();
       smp.lpX = P.x(); smp.lpY = P.y(); smp.lpThDeg = P.th() * RAD_TO_DEG; smp.lpScore = P.score();

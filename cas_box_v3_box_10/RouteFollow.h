@@ -406,7 +406,7 @@ public:
   // than the current leg and within gzHeadTolDeg of the gyro heading (pose from the LiDAR); else a warning, drive on.
   // gzSwitch = false: warnings only.
   float gzGoodScore = 0.5f;
-  bool gzSwitch = true;
+  bool gzSwitch = false;   // 04.12.: demo default = warnings only, the rover never stops or switches for the GPS
   uint32_t gzVerifyMs = 2500;
   float gzSearchM = 1.5f, gzLidarScore = 0.6f, gzLidarMargin = 0.15f, gzHeadTolDeg = 30.0f;
   bool gzVerifying() const { return _gzVerMs != 0; }

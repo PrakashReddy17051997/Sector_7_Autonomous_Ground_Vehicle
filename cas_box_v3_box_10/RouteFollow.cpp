@@ -273,6 +273,13 @@ void RouteFollow::_gzStep(const Sensors& s, uint32_t now) {
   if (_lpOn && _i < _lp.legs() && _lp.leg() == _i && pathLocked() && _lp.score() >= gzGoodScore) { _gzBadSince = 0; return; }
   if (_gzBadSince == 0) _gzBadSince = now ? now : 1;
   if (now - _gzBadSince < gzHoldMs || (_gzLastJump && now - _gzLastJump < gzCooldownMs)) return;
+  if (!gzSwitch) {   // 04.12.: warnings only - no stop, no switch (log_073 driving untouched)
+    _gzLastJump = now ? now : 1; _gzBadSince = 0;
+    snprintf(_gzMsg, sizeof(_gzMsg), "WARNING GPS zone %c, leg %u does not fit (LiDAR %.2f) - driving on", 'A' + z1, (unsigned)(_i + 1),
+             (_lpOn && _lp.leg() == _i) ? _lp.score() : 0.0f);
+    Serial.printf("[gpszone] %s\n", _gzMsg);
+    return;
+  }
   // 04.12.: no switch on the GPS alone - stop, average the GPS, then let the LiDAR decide (_gzVerify)
   _gzVerMs = now ? now : 1; _gzVe = _gzVnn = 0; _gzVc = 0;
   _l = _r = 0;
