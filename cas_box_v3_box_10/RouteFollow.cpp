@@ -782,8 +782,16 @@ void RouteFollow::_step(const Sensors& s, const WallFollow& wf) {
       const float fr = _front(s);
       // path mode: pointing well away from the taught path (leg hand-over at a corner, after passing
       // an obstacle) -> pivot on the spot first; the wall it is facing is not in the way of the path
-      if (_pathSteer() && fabsf(_pathErrRad()) * RAD_TO_DEG > 2.0f * turnDoneDeg + 12.0f &&
-          _eff - _noTurnEff > noTurnAfterTimeoutEff && !_gapRecent(now)) {   // v6: after avoiding: curve back, no K-turn
+      // 04.12. (log_080 leg 3, also log_065): at the 90 deg corner after ramp 2 the taught path asked -75 .. -107 deg, the
+      // curve avoidance (wall ahead) limited the steering to gapRollMaxDeg (22 deg) and blocked this turn (_gapRecent): the
+      // rover drove into the left wall, backed up, drove in again, then a relocation ended leg 3 early -> leg 4/5 in the
+      // wrong place, the rover went over an edge (pitch 60 deg). With a good match and the path more than cornerTurnDeg
+      // off, the corner turn wins over the bend.
+      const float pathErrDeg = _pathSteer() ? fabsf(_pathErrRad()) * RAD_TO_DEG : 0.0f;
+      const bool corner = pathErrDeg > cornerTurnDeg && _lp.score() >= avMinScore;
+      if (_pathSteer() && pathErrDeg > 2.0f * turnDoneDeg + 12.0f &&
+          _eff - _noTurnEff > noTurnAfterTimeoutEff && (!_gapRecent(now) || corner)) {   // v6: after avoiding: curve back, no K-turn
+        if (corner) { _gapDeviating = false; _gapRefOn = false; _gapLaneOn = false; _gapLastMs = 0; _gapDevMs = 0; }
         _state = TURN; _stateMs = now; _l = _r = 0; return;   // 06.11.: the turn timer starts NOW
       }
       // closer than hardStopM: ALWAYS handle it (log_014: the static filter let it drive into a wall the

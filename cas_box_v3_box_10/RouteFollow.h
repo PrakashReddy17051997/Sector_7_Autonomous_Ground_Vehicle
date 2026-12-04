@@ -394,6 +394,7 @@ public:
   float obsGapPastM = 0.8f;
   float gapLaneMaxM = 1.2f;       // narrow-gap lanes: sideways search range       // narrow-gap mode: the heading's strip must be free this far past the obstacle
   float gapEngageDeg = 30;        // avoidance only while the route direction is within this of the nose
+  float cornerTurnDeg = 60;       // 04.12.: path this far off (good match) -> corner turn even right after a bend (log_080)
   float gapRollMaxDeg = 22;       // heading error given to the controller while avoiding (< pivotDeg: rolls)
   float gapRetDegPerM = 30, gapRetMaxDeg = 15;   // back to the line (legs without the taught path)
   float gapRevMaxM = 1.2f;        // close obstacle: backward curve at most this far
