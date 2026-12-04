@@ -108,7 +108,7 @@ bool Mission::begin(AsyncWebServer* server) {
           memcpy(buf, kRouteWebMapJson + index, n);
           return n;
         });
-    res->addHeader("Cache-Control", "max-age=3600");
+    res->addHeader("Cache-Control", "no-store");   // 04.12.: the browser kept the map of an old firmware (force-cache)
     req->send(res);
   });
   server->on("/route/live", HTTP_GET, [this](AsyncWebServerRequest* req) {
