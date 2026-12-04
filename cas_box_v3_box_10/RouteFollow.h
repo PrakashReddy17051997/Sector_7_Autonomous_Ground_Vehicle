@@ -234,6 +234,13 @@ public:
   // LiDAR distance on that side (0.3-8 m, +-20 deg) until the wall line is measured; then the normal wall following at
   // the leg's dSet (leg 9: 1.0 m, was 2.1 m).
   uint32_t wallSeekLegs = (1u << 8);
+  // 04.12. (logs 087 / 088: the rover drove BESIDE ramp 2 on the cobbles - leg 2 pitch never above 0.4 / 2.6 deg, log_073
+  // climbed it at 6-7 deg; the localizer put it 0.5-0.9 m off the taught line at the ramp foot). Leg 2 is the old
+  // landmark leg (OPEN_SEA_LEG, its SIDE phase keeps a line 6.75 m away - too coarse for the ramp entry). On lmkPathOverLegs the
+  // taught LiDAR path steers instead while the match is good (on at score >= lmkPathOnScore, off below lmkPathOffScore);
+  // the landmark steering only when it is weak (on the ramp itself the tilt switches the match off).
+  uint32_t lmkPathOverLegs = (1u << 1);
+  float lmkPathOnScore = 0.7f, lmkPathOffScore = 0.5f;
   float wallSeekMaxDeg = 25.0f, wallSeekLookM = 3.0f;
   float avoidEnterM = 0.70f;  // corridor ahead shorter -> obstacle handling
   float avoidFreeM = 1.20f;
@@ -638,6 +645,7 @@ private:
   float _boost = 0, _progCm = 99;
   uint8_t _why = 0;
   uint8_t _endCode = 0;   // 04.12.: see lastEndCode()
+  bool _lmkPathNow = false;   // 04.12.: landmark leg steered on the taught path right now (lmkPathOverLegs)
   float _ctrlErr = 0;
   // wall reading filter (median of 5)
   float _wyBuf[5], _dBuf[5];
