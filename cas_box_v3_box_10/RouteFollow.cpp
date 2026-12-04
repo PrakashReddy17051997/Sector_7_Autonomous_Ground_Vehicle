@@ -199,6 +199,7 @@ bool RouteFollow::_gzLegXY(uint8_t leg, float qx, float qy, float& d) const {
 
 void RouteFollow::_gzBuild(uint8_t startLeg) {
   _gzReady = _gzRef = false; _gzN = 0; _gzBadSince = 0; _gzLastJump = 0; _gzE0 = _gzN0 = 0;
+  _gzPx = _gzPy = 0; _gzPn = 0;
   snprintf(_gzMsg, sizeof(_gzMsg), "GPS zones: off");
   if (!gpsZones || !_lpOn || _lp.legs() < 8 || kN < 10) return;
   // zone points A..D = taught end of legs 2 / 4 / 6 / 8 (map frame), E = gzLeg9LenM along leg 9 from D
@@ -231,12 +232,21 @@ void RouteFollow::_gzStep(const Sensors& s, uint32_t now) {
       if (_gzN == 0) { _gzLat0 = s.lat(); _gzLon0 = s.lon(); }
       float e, n; enu(_gzLat0, _gzLon0, s.lat(), s.lon(), e, n);
       _gzE0 += e; _gzN0 += n; _gzN++;
+      // 04.12.: the real start point of this run, not the taught leg origin: the LiDAR pose (start align search)
+      // in the map frame. Logs 073-081 started 0.2-1.5 m away from the leg 1 origin.
+      float ox, oy, oth;
+      if (_lp.leg() == _i && _lp.legOrigin(_i, ox, oy, oth)) {
+        const float c = cosf(oth), sn = sinf(oth);
+        _gzPx += ox + c * _lp.x() - sn * _lp.y(); _gzPy += oy + sn * _lp.x() + c * _lp.y(); _gzPn++;
+      }
     }
     if (_eff >= 0.3f || _gzN >= 40) {
       if (_gzN >= 3) {
         _gzE0 /= _gzN; _gzN0 /= _gzN; _gzRef = true;
+        if (_gzPn) { _gzMapX0 = _gzPx / _gzPn; _gzMapY0 = _gzPy / _gzPn; }   // else: taught origin of the start leg
         snprintf(_gzMsg, sizeof(_gzMsg), "GPS zones: on (%u fixes at the start)", (unsigned)_gzN);
-        Serial.printf("[gpszone] start linked: %u fixes, %.7f %.7f\n", (unsigned)_gzN, _gzLat0, _gzLon0);
+        Serial.printf("[gpszone] start linked: %u fixes, %.7f %.7f = map (%.1f, %.1f)\n", (unsigned)_gzN, _gzLat0, _gzLon0,
+                      _gzMapX0, _gzMapY0);
       } else if (_eff >= 0.3f) {
         _gzReady = false;
         snprintf(_gzMsg, sizeof(_gzMsg), "GPS zones: off (no good GPS at the start)");
