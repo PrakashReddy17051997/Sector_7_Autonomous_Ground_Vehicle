@@ -38,6 +38,20 @@ float LocalLocalizer::tangentAt(float s) const {
   return atan2f((float)(L.path[2 * b + 1] - L.path[2 * a + 1]), (float)(L.path[2 * b] - L.path[2 * a]));
 }
 float LocalLocalizer::nextThOf(uint8_t leg) const { return leg < kLegs ? kLeg[leg].nextTh : 0.0f; }
+bool LocalLocalizer::legOrigin(uint8_t leg, float& x, float& y, float& th) const {
+  if (leg >= kLegs) return false;
+  x = kLeg[leg].origX; y = kLeg[leg].origY; th = kLeg[leg].origTh;
+  return true;
+}
+uint16_t LocalLocalizer::legPathN(uint8_t leg) const { return leg < kLegs ? kLeg[leg].nPath : 0; }
+void LocalLocalizer::legPathMap(uint8_t leg, uint16_t i, float& x, float& y) const {
+  x = y = 0;
+  if (leg >= kLegs || i >= kLeg[leg].nPath) return;
+  const Leg& L = kLeg[leg];
+  const float px = L.path[2 * i] * 0.01f, py = L.path[2 * i + 1] * 0.01f, c = cosf(L.origTh), s = sinf(L.origTh);
+  x = L.origX + c * px - s * py;
+  y = L.origY + s * px + c * py;
+}
 
 void LocalLocalizer::begin(uint8_t leg) {
   _leg = leg < kLegs ? leg : 0;

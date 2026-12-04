@@ -62,6 +62,11 @@ public:
   float sEnd() const;
   float tangentAt(float s) const;           // 27.11.: direction of the taught path of this leg at s m (rad, leg frame)
   float nextThOf(uint8_t leg) const;        // 27.11.: next leg's frame vs this leg's frame (rad)
+  // 04.12. (GPS zones): taught geometry in the MAP frame (LiDAR map of log_027, metres): start pose of a leg and the
+  // points of its taught path. false / 0 for a leg without a map.
+  bool legOrigin(uint8_t leg, float& x, float& y, float& th) const;
+  uint16_t legPathN(uint8_t leg) const;
+  void legPathMap(uint8_t leg, uint16_t i, float& x, float& y) const;
   float off() const { return _off; }      // m from the taught path
   float score() const { return _score; }
   bool ok() const { return _ok; }         // this scan matched

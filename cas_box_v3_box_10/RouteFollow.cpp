@@ -85,6 +85,7 @@ bool RouteFollow::start(const Sensors& s, const WallFollow& wf, uint8_t i, float
   }
   _i = i;
   _curveLeg = -1; _curveDriveLeg = -1;   // 27.11.: IMU curve base / distance taken fresh
+  _gzBuild(i);                             // 04.12.: GPS zones (geometry; the GPS link is made while starting)
   _loc.enabled = RouteLocalizer::mapLegs() == kN;  // map from another teaching run: do not use it
   if (!_loc.enabled)
     Serial.printf("[route] RouteMap.h has %u legs, kRoute %u - LiDAR end match OFF (old rule). "
@@ -173,6 +174,128 @@ float RouteFollow::_pathErrRad() const {
 
 // Steer on the LiDAR-localised taught path? Not on yaw-only legs (open area / ramp, see yawLegs):
 // there the rover holds the taught heading (route yaw = relative gyro yaw + offset) instead.
+// ---- 04.12. GPS ZONES (see RouteFollow.h) ---------------------------------------------------------------------------
+// distance (m) of map point q to the taught path of a leg; legs 9 / 10 (no map): the line D -> E / the point E
+bool RouteFollow::_gzLegXY(uint8_t leg, float qx, float qy, float& d) const {
+  d = 1e9f;
+  if (leg < _lp.legs()) {
+    const uint16_t n = _lp.legPathN(leg);
+    for (uint16_t k = 0; k < n; k++) {
+      float x, y; _lp.legPathMap(leg, k, x, y);
+      const float dd = sqrtf((x - qx) * (x - qx) + (y - qy) * (y - qy));
+      if (dd < d) d = dd;
+    }
+    return n > 0;
+  }
+  if (leg == 8) {                                  // leg 9: straight D -> E
+    const float ax = _gzX[3], ay = _gzY[3], bx = _gzX[4], by = _gzY[4], vx = bx - ax, vy = by - ay;
+    const float t = _clamp(((qx - ax) * vx + (qy - ay) * vy) / fmaxf(vx * vx + vy * vy, 1e-6f), 0.0f, 1.0f);
+    d = sqrtf((ax + t * vx - qx) * (ax + t * vx - qx) + (ay + t * vy - qy) * (ay + t * vy - qy));
+    return true;
+  }
+  if (leg == 9) { d = sqrtf((_gzX[4] - qx) * (_gzX[4] - qx) + (_gzY[4] - qy) * (_gzY[4] - qy)); return true; }
+  return false;
+}
+
+void RouteFollow::_gzBuild(uint8_t startLeg) {
+  _gzReady = _gzRef = false; _gzN = 0; _gzBadSince = 0; _gzLastJump = 0; _gzE0 = _gzN0 = 0;
+  snprintf(_gzMsg, sizeof(_gzMsg), "GPS zones: off");
+  if (!gpsZones || !_lpOn || _lp.legs() < 8 || kN < 10) return;
+  // zone points A..D = taught end of legs 2 / 4 / 6 / 8 (map frame), E = gzLeg9LenM along leg 9 from D
+  const uint8_t endLeg[4] = {1, 3, 5, 7};
+  for (uint8_t z = 0; z < 4; z++) { const uint16_t n = _lp.legPathN(endLeg[z]); _lp.legPathMap(endLeg[z], n ? n - 1 : 0, _gzX[z], _gzY[z]); }
+  float ox, oy, oth; _lp.legOrigin(0, ox, oy, oth);
+  const float mapOfRoute = leg(0).ref - oth * RAD_TO_DEG;                 // route yaw -> map heading: minus this
+  const float h = (leg(8).ref - mapOfRoute) * DEG_TO_RAD;
+  _gzX[4] = _gzX[3] + gzLeg9LenM * cosf(h); _gzY[4] = _gzY[3] + gzLeg9LenM * sinf(h);
+  // which legs pass each zone point
+  for (uint8_t z = 0; z < kGz; z++) {
+    _gzAllow[z] = 0;
+    for (uint8_t k = 0; k < kN && k < 16; k++) { float d; if (_gzLegXY(k, _gzX[z], _gzY[z], d) && d <= gzRadiusM + gzMarginM) _gzAllow[z] |= (uint16_t)(1u << k); }
+    _gzAllow[z] |= (uint16_t)(1u << (2 * z)) | (uint16_t)(1u << (2 * z + 1));   // its own two legs always
+  }
+  // the map pose the run starts from: the start of the first leg (legs 9 / 10: D / E)
+  if (startLeg < _lp.legs()) { float th; _lp.legOrigin(startLeg, _gzMapX0, _gzMapY0, th); }
+  else { const uint8_t z = startLeg == 8 ? 3 : 4; _gzMapX0 = _gzX[z]; _gzMapY0 = _gzY[z]; }
+  _gzReady = true;
+  snprintf(_gzMsg, sizeof(_gzMsg), "GPS zones: waiting for GPS at the start");
+  for (uint8_t z = 0; z < kGz; z++)
+    Serial.printf("[gpszone] %c: map (%.1f, %.1f), legs mask 0x%03x\n", 'A' + z, _gzX[z], _gzY[z], _gzAllow[z]);
+}
+
+void RouteFollow::_gzStep(const Sensors& s, uint32_t now) {
+  if (!gpsZones || !_gzReady) return;
+  const bool good = s.gpsFix() && s.sats() >= gzMinSats && s.hdop() > 0 && s.hdop() <= gzMaxHdop;
+  if (!_gzRef) {                                   // link GPS <-> map at the start (rover still at its start point)
+    if (good && _eff < 0.3f) {
+      if (_gzN == 0) { _gzLat0 = s.lat(); _gzLon0 = s.lon(); }
+      float e, n; enu(_gzLat0, _gzLon0, s.lat(), s.lon(), e, n);
+      _gzE0 += e; _gzN0 += n; _gzN++;
+    }
+    if (_eff >= 0.3f || _gzN >= 40) {
+      if (_gzN >= 3) {
+        _gzE0 /= _gzN; _gzN0 /= _gzN; _gzRef = true;
+        snprintf(_gzMsg, sizeof(_gzMsg), "GPS zones: on (%u fixes at the start)", (unsigned)_gzN);
+        Serial.printf("[gpszone] start linked: %u fixes, %.7f %.7f\n", (unsigned)_gzN, _gzLat0, _gzLon0);
+      } else if (_eff >= 0.3f) {
+        _gzReady = false;
+        snprintf(_gzMsg, sizeof(_gzMsg), "GPS zones: off (no good GPS at the start)");
+      }
+    }
+    return;
+  }
+  if (!good) { _gzBadSince = 0; return; }
+  // rover in the map frame: GPS east / north relative to the start, turned back by gzMapRotDeg
+  float e, n; enu(_gzLat0, _gzLon0, s.lat(), s.lon(), e, n);
+  e -= _gzE0; n -= _gzN0;
+  const float r = -gzMapRotDeg * DEG_TO_RAD, qx = _gzMapX0 + cosf(r) * e - sinf(r) * n, qy = _gzMapY0 + sinf(r) * e + cosf(r) * n;
+  int8_t z1 = -1; float d1 = 1e9f, d2 = 1e9f;
+  for (uint8_t z = 0; z < kGz; z++) {
+    const float d = sqrtf((_gzX[z] - qx) * (_gzX[z] - qx) + (_gzY[z] - qy) * (_gzY[z] - qy));
+    if (d < d1) { d2 = d1; d1 = d; z1 = (int8_t)z; } else if (d < d2) d2 = d;
+  }
+  if (z1 < 0 || d1 > gzRadiusM || d2 < d1 + gzMarginM) { _gzBadSince = 0; return; }
+  snprintf(_gzMsg, sizeof(_gzMsg), "GPS zone %c (%.1f m), leg %u %s", 'A' + z1, d1, (unsigned)(_i + 1),
+           ((_gzAllow[z1] >> _i) & 1u) ? "fits" : "DOES NOT fit");
+  if ((_gzAllow[z1] >> _i) & 1u) { _gzBadSince = 0; return; }
+  if (_gzBadSince == 0) _gzBadSince = now ? now : 1;
+  if (now - _gzBadSince < gzHoldMs || (_gzLastJump && now - _gzLastJump < gzCooldownMs)) return;
+  uint8_t best = 0xFF; float bd = 1e9f;
+  for (uint8_t k = 0; k < kN && k < 16; k++) {
+    if (!((_gzAllow[z1] >> k) & 1u)) continue;
+    float d; if (_gzLegXY(k, qx, qy, d) && d < bd) { bd = d; best = k; }
+  }
+  if (best == 0xFF || best == _i) return;
+  char why[48]; snprintf(why, sizeof(why), "GPS zone %c: leg %u -> %u", 'A' + z1, (unsigned)(_i + 1), (unsigned)(best + 1));
+  _jumpToLeg(s, best, qx, qy, why);
+}
+
+// switch the route to leg k (GPS zone): like a leg hand-over, but the localizer gets the pose from the GPS (map frame q,
+// heading from the gyro: the leg frame's x axis has route yaw = the leg ref, as in the start alignment)
+void RouteFollow::_jumpToLeg(const Sensors& s, uint8_t k, float qx, float qy, const char* why) {
+  Serial.printf("[route] %s (map %.1f %.1f)\n", why, qx, qy);
+  snprintf(_endInfo, sizeof(_endInfo), "leg %u: %s", (unsigned)(_i + 1), why);
+  _i = k;
+  _loc.beginLeg(_i);
+  _eff = 0; _I = 0; _seen = _lostN = _foundN = _frN = 0; _lowN = 0; _pivoting = false; _yawDesInit = false;
+  _avTries = 0; _backups = 0; _stuckN = 0; _passEff = -99; _wN = 0; _vetoLogged = false; _climbN = 0; _climbUntil = 0;
+  _peInit = false; _noTurnEff = -99; _gapDeviating = false; _gapRefOn = false; _gapLaneOn = false; _gapLastMs = 0;
+  _curveLeg = -1; _curveDriveLeg = -1; _startTurn = false; _restartCheck = false; _parkMs = 0;
+  _lmkBegin();
+  _lvN = 0; _needEndPaused = false; _lvDone = true;
+  if (_lpOn && _i < _lp.legs()) {
+    float ox, oy, oth; _lp.legOrigin(_i, ox, oy, oth);
+    const float dx = qx - ox, dy = qy - oy, c = cosf(-oth), sn = sinf(-oth);
+    _lp.begin(_i);
+    _lp.setPose(c * dx - sn * dy, sn * dx + c * dy, _wrap(routeYaw(s) - _cur().ref) * DEG_TO_RAD);
+    _lpYawPrev = s.yawDeg();
+  }
+  if ((parkLegs >> _i) & 1u) { _startTurn = true; _startRounds = 0; _stepTgt = NAN; _settleMs = 0; _netM = 0; }
+  _state = TURN; _stateMs = millis();
+  _gzLastJump = millis(); _gzBadSince = 0;
+  strlcpy(_msg, why, sizeof(_msg));
+}
+
 // 27.11.: IMU curve legs (see imuCurveLegs): target route yaw = frame base + taught path direction at the distance
 // driven + aheadM. The base is set once per leg: from the previous curve leg (taught frame change), else from the
 // LiDAR pose (rover heading in this leg's frame), else from the leg ref.
@@ -533,6 +656,8 @@ void RouteFollow::_step(const Sensors& s, const WallFollow& wf) {
   const uint32_t now = millis();
   const float ry = routeYaw(s);
   _stepRy = ry;
+  if (_state == TURN || _state == DRIVE || _state == AVOID) _gzStep(s, now);   // 04.12.: GPS zone cross-check
+  if (_cur().name != L.name) return;                                           // the zone check switched the leg
   // 26.11.: per-leg level - median pitch / roll of the first relevelS of driving, taken only when steady
   if (!_lvDone && _state == DRIVE) {
     const uint8_t need = (uint8_t)_clamp(relevelS * 4.0f + 0.5f, 3.0f, 8.0f);   // 4 Hz steps
