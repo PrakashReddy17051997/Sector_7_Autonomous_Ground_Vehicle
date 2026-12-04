@@ -297,7 +297,7 @@ void DriveLog::_fill(LogRecord& r, const Sensors& s, const Sample& d) const {
   r.gHdopX100 = toU16(lroundf(s.hdop() * 100.0f));
   r.gSats = (uint8_t)constrain(s.sats(), 0, 255);
   const uint32_t ch = s.gpsChars();
-  r.gFlags = (s.gpsFix() ? 1 : 0) | (ch != _gpsCharsSeen ? 2 : 0);
+  r.gFlags = (s.gpsFix() ? 1 : 0) | (ch != _gpsCharsSeen ? 2 : 0) | (uint8_t)((d.steer & 3) << 2) | (uint8_t)(d.steer & 0xF0);
   _gpsCharsSeen = ch;
 }
 

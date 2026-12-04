@@ -604,6 +604,11 @@ public:
   enum Why : uint8_t { WHY_NONE = 0, WHY_ROLL = 1, WHY_TAP = 2, WHY_SETTLE = 3, WHY_STAND = 4, WHY_STEP = 5 };
   uint8_t why() const { return _why; }
   float ctrlErrDeg() const { return _ctrlErr; }   // heading error the controller works on (+ = left)
+  // 04.12. (log v4): steering mode and why the last leg ended, for the drive log (gFlags bits 2 / 4..7)
+  bool pathSteerNow() const { return active() && _pathSteer(); }   // true = steers on the LiDAR path, false = gyro heading
+  uint8_t lastEndCode() const { return _endCode; }  // 0 none, 1 path end, 2 path last resort, 3 old rule landmark,
+                                                    // 4 old rule no landmark, 5 IMU curve length, 6 wall ahead, 7 scan,
+                                                    // 8 no end match, 9 GPS zone, 15 other
   float driftDegS() const { return _drift; }
   float boost() const { return active() ? _boost : 0.0f; }   // -> MotorShaper::boost every loop pass
   float progressCm() const { return _progCm; }               // median LiDAR change per 0.25 s (99 = unknown)
@@ -612,6 +617,7 @@ private:
   uint8_t _noProgN = 0;
   float _boost = 0, _progCm = 99;
   uint8_t _why = 0;
+  uint8_t _endCode = 0;   // 04.12.: see lastEndCode()
   float _ctrlErr = 0;
   // wall reading filter (median of 5)
   float _wyBuf[5], _dBuf[5];

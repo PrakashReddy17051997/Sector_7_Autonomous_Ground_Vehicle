@@ -276,6 +276,7 @@ void RouteFollow::_gzStep(const Sensors& s, uint32_t now) {
     float d; if (_gzLegXY(k, qx, qy, d) && d < bd) { bd = d; best = k; }
   }
   if (best == 0xFF || best == _i) return;
+  _endCode = 9;   // 04.12.: leg switched by the GPS zone check (drive log)
   char why[48]; snprintf(why, sizeof(why), "GPS zone %c: leg %u -> %u", 'A' + z1, (unsigned)(_i + 1), (unsigned)(best + 1));
   _jumpToLeg(s, best, qx, qy, why);
 }
@@ -623,6 +624,10 @@ void RouteFollow::_nextLeg(const Sensors& s, const char* how) {
   if (_loc.costNow() >= 0)
     snprintf(sc, sizeof(sc), "scan %.0f/%.0f cm%s", _loc.costNow(), _loc.base(), _loc.dip() ? " dip" : "");
   Serial.printf("[route] leg %u done (%s), effort %.1f/%.1f, %s%s, drift %.1f deg/s, trim %.3f\n", (unsigned)(_i + 1), how, _eff, L.effort, sc, warn, _drift, trim);
+  // 04.12.: leg-end reason for the drive log
+  _endCode = !strncmp(how, "path end", 8) ? 1 : !strncmp(how, "path: effort", 12) ? 2 : !strcmp(how, "landmark (old rule)") ? 3 :
+             !strncmp(how, "no landmark", 11) ? 4 : !strncmp(how, "IMU curve", 9) ? 5 : !strncmp(how, "wall ahead", 10) ? 6 :
+             (!strncmp(how, "landmark + scan", 15) || !strncmp(how, "scan dip", 8)) ? 7 : !strncmp(how, "no end match", 12) ? 8 : 15;
   if (_lpOn && _lp.leg() == _i && _i + 1 < _lp.legs()) _lp.nextLeg();   // 19.11.: _lp.legs() (leg 16 has no map)   // keep the local frame on the same leg
   _peInit = false; _noTurnEff = -99;
   snprintf(_endInfo, sizeof(_endInfo), "leg %u: %s, effort %.0f %%, %s%s", (unsigned)(_i + 1), how,

@@ -56,6 +56,7 @@ public:
     float carrotDeg = 0;        // heading error to the look-ahead point -> lonE7 lo (0.1 deg)
     float ctrlDeg = 0;          // heading error the controller acts on  -> hdopX100 (0.1 deg, int16)
     float lpScore = 0;          // LiDAR match score 0..1                -> sats (x 100)
+    uint8_t steer = 0;          // v4 (04.12.): bit0 path steering (else gyro heading), bit1 lift stop, bits 4..7 leg-end code -> gFlags bits 2, 3, 4..7
   };
 
   static const uint16_t kPeriodMs = 250;     // record rate (= sensor snapshot rate)
@@ -108,7 +109,8 @@ private:
     int32_t gLatE7, gLonE7;   // degrees * 1e7 (last valid fix)
     uint16_t gHdopX100;       // HDOP * 100 (0 = unknown)
     uint8_t gSats;            // satellites used (0 = unknown)
-    uint8_t gFlags;           // bit0 fix (< 3 s old), bit1 NMEA characters arrived since the last record
+    uint8_t gFlags;           // bit0 fix (< 3 s old), bit1 NMEA characters arrived since the last record,
+                              // bit2 path steering, bit3 lift stop, bits 4..7 why the last leg ended (RouteFollow::lastEndCode)
   };
 #pragma pack(pop)
   static_assert(sizeof(LogHeader) == 16, "LogHeader layout");
