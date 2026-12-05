@@ -354,13 +354,17 @@ void LocalLocalizer::step(const uint16_t* scanCm, float dyawRad, float effDelta,
     n++;
   }
   _score = 0;
-  if (n >= 12 && !tilted) {
+  if (n >= 12) {
+    const float kx = _x, ky = _y, kth = _th;
     _match(px, py, n, _first);
-    const uint16_t keep = _pi;
-    _project();
-    const float offNow = _off;
-    _pi = keep;
-    if ((_lost >= 8 || offNow > relocOffM) && n >= 20) _relocate(px, py, n);
+    if (tilted && _score < tiltAccept) { _x = kx; _y = ky; _th = kth; _ok = false; _score = 0; }   // 05.12.
+    if (!tilted) {
+      const uint16_t keep = _pi;
+      _project();
+      const float offNow = _off;
+      _pi = keep;
+      if ((_lost >= 8 || offNow > relocOffM) && n >= 20) _relocate(px, py, n);
+    }
   }
   _project();
   if (_pi * kStep >= kLeg[_leg].sEnd - 0.25f) _atEnd = true;   // last leg too: route done

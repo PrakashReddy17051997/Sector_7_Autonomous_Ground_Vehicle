@@ -29,6 +29,11 @@ public:
   float kSpeed = 1.0f;          // m/s per forward command (LiDAR-measured, log_012)
   float accept = 0.35f, acceptReloc = 0.45f;
   float relocOffM = 1.0f;       // further off the taught path -> relocate onto it (v4: RouteFollow widens it during a detour)
+  // 05.12. (logs 087 / 089 / 092): the IMU pitch often reads 4-7 deg off on flat ground ("tilted" vs the start pitch),
+  // which switched the scan match off for 40-60 s (092: end of leg 1 on dead reckoning -> turned at the wrong place).
+  // Tilted now still matches, but takes the result only with score >= tiltAccept (a real ramp gives the LiDAR ground
+  // hits and a poor score). Replay 073-093 legs 1/2/5/6: good-match share e.g. 092 leg 1 52 -> 98 %, 087 leg 6 35 -> 99 %.
+  float tiltAccept = 0.7f;
   float thPrior = 40.0f;        // score per rad^2 of heading change against the gyro (2 deg = 0.05, 4 deg = 0.2)
 
   bool hasMap() const;
