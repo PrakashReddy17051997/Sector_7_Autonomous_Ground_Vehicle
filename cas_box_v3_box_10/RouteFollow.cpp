@@ -152,7 +152,7 @@ void RouteFollow::feedOutput(float l, float r) {
   const float v = 0.5f * (l + r);
   _outV = v;                                  // what REALLY went to the wheels (stuck check)
   _outW = 0.5f * (r - l);                     // turn that really went to the wheels (pivot stuck check)
-  if (v > 0) { _eff += v * dt; _lpEffAcc += v * dt; }
+  if (v > 0) { _eff += v * dt; _lpEffAcc += v * dt; _effTot += v * dt; }
   _odo += v * dt;                             // 12.11.: signed (backward counts minus) - detour dead reckoning
 }
 
@@ -2107,7 +2107,7 @@ int8_t RouteFollow::_obsChooseSide(const Sensors& s, const Leg& L) {
 
 void RouteFollow::_obsStart(uint32_t now, bool force, const char* why) {
   _state = AVOID; _avPhase = curveAvoid ? 40 : 20; _stateMs = now; _l = _r = 0; _lowN = 0; _gapDeviating = false;
-  _obsForce = force; _avMid = false; _usReset = true; _obsRoomDone = false; _obsReplanN = 0; _keepCm = obsSideKeepCm; _obsStallMs = 0;
+  _obsForce = force; _obsCorner = false; _avMid = false; _usReset = true; _obsRoomDone = false; _obsReplanN = 0; _keepCm = obsSideKeepCm; _obsStallMs = 0;
   if (why) strlcpy(_msg, why, sizeof(_msg));
 }
 
@@ -2154,6 +2154,7 @@ bool RouteFollow::_obsDetect(const Sensors& s, const Leg& L, uint32_t now, float
     }
     if (near < obsCornerStopM) {
       _obsStart(now, true, nullptr);
+      _obsCorner = true;
       snprintf(_msg, sizeof(_msg), "corner %.0f cm from it - stop", near * 100.0f);
       Serial.printf("[route] obstacle %.0f cm beside the front corner -> stop\n", near * 100.0f);
       return true;
@@ -2687,6 +2688,19 @@ void RouteFollow::_gapSteer(float& e, float& v) {
 }
 
 // AVOID with curveAvoid: 40 stop + wait + choose, 41 backward curve, 42 stand -> DRIVE (the curve takes over)
+float RouteFollow::_cornerNear() const {   // same test as the front-corner stop (on _scan)
+  float near = 9.0f;
+  const float hw = lidarSideCm / 100.0f;
+  for (uint8_t k = 0; k < Sensors::kLidarPoints; k++) {
+    const uint16_t cm = _scan[k];
+    if (cm < 15) continue;
+    const float a = (k * 4.0f + 2.0f) * DEG_TO_RAD, rr = cm / 100.0f, al = rr * cosf(a), lt = rr * sinf(a);
+    if (al < 0 || al > lidarNoseCm / 100.0f + 0.05f) continue;
+    near = fminf(near, fabsf(lt) - hw);
+  }
+  return near;
+}
+
 void RouteFollow::_avoidCurve(const Sensors& s, const Leg& L, float ry, uint32_t now) {
   (void)ry;
   for (uint8_t k = 0; k < Sensors::kLidarPoints; k++) _scan[k] = s.lidarCm(k);
@@ -2714,8 +2728,17 @@ void RouteFollow::_avoidCurve(const Sensors& s, const Leg& L, float ry, uint32_t
     }
     if (!_obsForce && f > trig + 15.0f) { _state = DRIVE; _lowN = 0; strlcpy(_msg, "way free again", sizeof(_msg)); return; }
     if (now - _stateMs < obsWaitMs) { snprintf(_msg, sizeof(_msg), "obstacle %.0f cm - waiting", f); return; }
-    if (_eff - _gapRecEff > 2.0f) _gapRec = 0;                       // a new obstacle (2 m driven since the last one)
-    _gapRecEff = _eff;
+    // 05.12. (log_094, leg 8: ONE LiDAR return 20 cm beside the front corner, gone a scan later, ahead free -> the
+    // forced stop paused): a corner stop whose return is gone and nothing ahead -> drive on
+    if (_obsCorner && f > trig + 15.0f && _cornerNear() >= obsCornerStopM + 0.03f) {
+      _obsCorner = false; _state = DRIVE; _lowN = 0; strlcpy(_msg, "corner free again", sizeof(_msg));
+      Serial.printf("[route] corner stop: nothing beside the corner any more, ahead %.0f cm -> drive on\n", f);
+      return;
+    }
+    // 05.12. (log_094: PAUSE "cannot get round" in leg 8 with nothing ahead): _eff starts at 0 on every leg, so after
+    // stops on legs 5 and 7 the 2 m rule never reset the count and the 4th short stop paused. Whole-run effort now.
+    if (_effTot - _gapRecEff > 2.0f) _gapRec = 0;                    // a new obstacle (2 m driven since the last one)
+    _gapRecEff = _effTot;
     if (++_gapRec > gapRecoverMax) { pause("obstacle: cannot get round - help me, Resume"); return; }
     // the freest side: the best heading (body + 5 cm) left or right, up to 90 deg
     float bestL = 0, bestR = 0, dL = 0, dR = 0;

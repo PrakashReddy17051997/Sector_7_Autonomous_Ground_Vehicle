@@ -576,6 +576,9 @@ private:
   uint8_t _forced = 0;                // legs switched without their landmark (status / log)
   uint8_t _i = 0;
   float _speed = 0.2f, _off = 0, _eff = 0, _I = 0;
+  float _effTot = 0;           // 05.12.: forward effort of the whole run (never reset per leg; _gapRec counting)
+  bool _obsCorner = false;     // 05.12.: the stop came from the front-corner check (one close LiDAR return)
+  float _cornerNear() const;   // closest LiDAR return beside the front half of the body (m past the side, 9 = none)
   float _l = 0, _r = 0;               // command of the current step
   uint32_t _lastStep = 0, _lastOut = 0, _stateMs = 0;
   // end detection
