@@ -226,6 +226,19 @@ public:
   // lmkPathOffScore; the HOLD +-holdTolDeg limit stays), else the landmark steering. 093 leg 2: score >= 0.5 76 %.
   uint32_t lmkPathOverLegs = (1u << 1);
   float lmkPathOnScore = 0.6f, lmkPathOffScore = 0.45f;
+  // 05.12. (log_094, ramp 2 foot y -25.5 .. -31): the match fell to 0.0-0.5 for 20 s, the landmark steering held the
+  // gyro heading and the rover went 8 deg left of the line (0.9-1.3 m left at the ramp top, stuck, lifted). The
+  // localizer pose in that stretch (dead reckoning + weak matches) agreed with the next good match within 0.1-0.35 m
+  // (087: 0.2-0.3 m; 085: 0.9 m off before a 2.2 m relocation jump). So after the path steered, it keeps steering on
+  // that pose for lmkDrM metres past the last match >= lmkPathOnScore (the HOLD +-15 deg limit stays), unless the pose
+  // jumps more than lmkDrJumpM in one scan (a wrong relocation) -> landmark steering. 0 = off (= 5c3a1a0).
+  float lmkDrM = 6.0f, lmkDrJumpM = 0.4f;
+  // 05.12. (log_094: an automatic door opened in front of the rover at the start of leg 7, the rover stood 1-2 s and
+  // drove on while the door was still moving). On doorWaitLegs an obstacle stop waits at least doorWaitMs and then
+  // until the way ahead has been free for doorFreeMs, no backing / swinging round it; after doorMaxMs still blocked
+  // -> the normal obstacle handling. 0 = off.
+  uint32_t doorWaitLegs = (1u << 6);
+  uint32_t doorWaitMs = 30000, doorFreeMs = 3000, doorMaxMs = 120000;
   bool lpAnchor = true;
   float lpAnchorScore = 0.8f, lpAnchorGain = 0.05f, lpAnchorStepDeg = 0.3f, lpAnchorMaxDeg = 15.0f;
   float lpAnchorSum() const { return _lpAnchorSum; }   // total correction on this leg (deg, for the log / replay)
@@ -629,6 +642,9 @@ private:
   uint8_t _why = 0;
   uint8_t _endCode = 0;   // 04.12.: see lastEndCode()
   bool _lmkPathNow = false;   // 05.12.: landmark leg steered on the taught path right now (lmkPathOverLegs)
+  bool _lmkDrNow = false;     // 05.12.: ... on the localizer pose without a good match (lmkDrM)
+  float _lmkGoodEff = 0, _lmkPx = 0, _lmkPy = 0;
+  uint32_t _doorFreeMs = 0;
   float _lpAnchorSum = 0;   // 04.12.: LiDAR heading anchor, sum on this leg
   float _ctrlErr = 0;
   // wall reading filter (median of 5)

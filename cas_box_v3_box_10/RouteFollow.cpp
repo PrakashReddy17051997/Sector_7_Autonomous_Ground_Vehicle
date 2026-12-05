@@ -405,6 +405,7 @@ float RouteFollow::_curveDist() const {
 }
 
 bool RouteFollow::_pathSteer() const {
+  if (_lmkOn && _lmkDrNow) return true;   // 05.12.: lmkDrM (dead-reckoned pose, checked in _step)
   return pathLocked() && (!_lmkOn || _lmkPathNow) && !((yawLegs >> _i) & 1u) && !((imuCurveLegs >> _i) & 1u) && (_cur().kind != HOLD || _lp.score() >= minPathScore);
 }
 
@@ -1061,11 +1062,21 @@ void RouteFollow::_step(const Sensors& s, const WallFollow& wf) {
       // 05.12.: lmkPathOverLegs - the taught path steers while the match is good (hysteresis), else the landmark steering
       if (_lmkOn && ((lmkPathOverLegs >> _i) & 1u)) {
         const bool ok = pathLocked() && _lp.leg() == _i;
-        const bool was = _lmkPathNow;
-        _lmkPathNow = ok && _lp.score() >= (_lmkPathNow ? lmkPathOffScore : lmkPathOnScore);
-        if (_lmkPathNow != was) Serial.printf("[route] leg %u: %s (score %.2f)\n", (unsigned)(_i + 1),
-                                             _lmkPathNow ? "taught path steers" : "landmark steering", _lp.score());
-      } else _lmkPathNow = false;
+        const bool was = _lmkPathNow, wasDr = _lmkDrNow;
+        const bool good = ok && _lp.score() >= (_lmkPathNow ? lmkPathOffScore : lmkPathOnScore);
+        if (ok && _lp.score() >= lmkPathOnScore) _lmkGoodEff = _eff;
+        // 05.12.: lmkDrM - keep the taught path on the localizer pose for a few metres without a good match
+        const float jump = sqrtf((_lp.x() - _lmkPx) * (_lp.x() - _lmkPx) + (_lp.y() - _lmkPy) * (_lp.y() - _lmkPy));
+        _lmkPx = _lp.x(); _lmkPy = _lp.y();
+        const bool dr = !good && _lmkPathNow && lmkDrM > 0 && _lpOn && _lp.leg() == _i && jump < lmkDrJumpM &&
+                        (_eff - _lmkGoodEff) * lmkMPerEff < lmkDrM;
+        _lmkPathNow = good || dr;
+        _lmkDrNow = dr;
+        if (_lmkPathNow != was || (_lmkDrNow && !wasDr))
+          Serial.printf("[route] leg %u: %s (score %.2f, %.1f m since a good match)\n", (unsigned)(_i + 1),
+                        !_lmkPathNow ? "landmark steering" : _lmkDrNow ? "taught path on the dead-reckoned pose" : "taught path steers",
+                        _lp.score(), (_eff - _lmkGoodEff) * lmkMPerEff);
+      } else { _lmkPathNow = false; _lmkDrNow = false; }
       if (_lmkOn && !_lmkPathNow) { _lmkDrive(s, ry, v); return; }   // v3: landmark leg (own steering + own end)
 
       // ---- where to point
@@ -1239,7 +1250,7 @@ bool RouteFollow::setLandmarkLeg(uint8_t legIdx, const LmkPhase* ph, uint8_t n, 
 }
 
 void RouteFollow::_lmkBegin() {
-  _lmkOn = false; _lmkPathNow = false;
+  _lmkOn = false; _lmkPathNow = false; _lmkDrNow = false; _lmkGoodEff = _eff; _lmkPx = _lp.x(); _lmkPy = _lp.y();
   _lmkWhy = "";
   for (uint8_t k = 0; k < _lmkN; k++) {
     const LmkSlot& sl = _lmkSlot[k];
@@ -2684,11 +2695,23 @@ void RouteFollow::_avoidCurve(const Sensors& s, const Leg& L, float ry, uint32_t
   const float f = _obsFrontCmNow(s, &agree, hw + 0.03f);
   _obsFront = f;
   const float trig = obsStopCm + obsLeadCm;
-  if (_avPhase < 40 || _avPhase > 42) { _avPhase = 40; _stateMs = now; }
+  if (_avPhase < 40 || _avPhase > 42) { _avPhase = 40; _stateMs = now; _doorFreeMs = 0; }
   // ---- 40 STOP: stand, wait for people, choose the side to swing the nose to
   if (_avPhase == 40) {
     _l = _r = 0;
-    if (fabsf(_outV) > 0.02f) { _stateMs = now; return; }
+    if (fabsf(_outV) > 0.02f) { _stateMs = now; _doorFreeMs = 0; return; }
+    // 05.12.: doorWaitLegs - an automatic door: stand doorWaitMs, then go once the way is free for doorFreeMs
+    if (((doorWaitLegs >> _i) & 1u) && !_obsForce && now - _stateMs < doorMaxMs) {
+      const bool free = f > trig + 15.0f;
+      if (!free) _doorFreeMs = 0; else if (_doorFreeMs == 0) _doorFreeMs = now ? now : 1;
+      if (now - _stateMs >= doorWaitMs && free && now - _doorFreeMs >= doorFreeMs) {
+        _state = DRIVE; _lowN = 0; _doorFreeMs = 0; strlcpy(_msg, "door: way free again", sizeof(_msg));
+        Serial.printf("[route] leg %u: door wait over after %u s\n", (unsigned)(_i + 1), (unsigned)((now - _stateMs) / 1000));
+        return;
+      }
+      snprintf(_msg, sizeof(_msg), "door? %.0f cm - waiting %u s", f, (unsigned)((now - _stateMs) / 1000));
+      return;
+    }
     if (!_obsForce && f > trig + 15.0f) { _state = DRIVE; _lowN = 0; strlcpy(_msg, "way free again", sizeof(_msg)); return; }
     if (now - _stateMs < obsWaitMs) { snprintf(_msg, sizeof(_msg), "obstacle %.0f cm - waiting", f); return; }
     if (_eff - _gapRecEff > 2.0f) _gapRec = 0;                       // a new obstacle (2 m driven since the last one)
