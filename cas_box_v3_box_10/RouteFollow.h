@@ -224,7 +224,7 @@ public:
   // drove, within 0.1-0.3 m). Leg 2 is still the old landmark leg (OPEN_SEA_LEG, heading + a line 6.75 m away). On
   // lmkPathOverLegs the taught LiDAR path steers while the match is good (on at lmkPathOnScore, off below
   // lmkPathOffScore; the HOLD +-holdTolDeg limit stays), else the landmark steering. 093 leg 2: score >= 0.5 76 %.
-  uint32_t lmkPathOverLegs = (1u << 1);
+  uint32_t lmkPathOverLegs = 0;   // 05.12.: 0 = leg 2 as in v4 (landmarks only: wall-behind anchor, store front 6.75 m, wall ahead 3 m)
   float lmkPathOnScore = 0.6f, lmkPathOffScore = 0.45f;
   bool lpAnchor = false;   // 05.12.: off (logs 091-097: leg 2 turn ended ~6-15 deg short to the left; 090 without it -68 deg)
   float lpAnchorScore = 0.8f, lpAnchorGain = 0.05f, lpAnchorStepDeg = 0.3f, lpAnchorMaxDeg = 15.0f;
