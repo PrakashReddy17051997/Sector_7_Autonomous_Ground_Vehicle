@@ -220,6 +220,12 @@ public:
   // piles up and the next TURN / heading hold / IMU curve starts that much off (089: leg 2 turn ended 14 deg short).
   // LiDAR anchor: while DRIVE, the match is good (score >= lpAnchorScore, not tilted) and LiDAR and gyro differ by less
   // than lpAnchorMaxDeg, the offset is pulled to the LiDAR heading by lpAnchorGain per scan (max lpAnchorStepDeg).
+  // 05.12. (logs 087-093: leg 2 crossed the taught line by 0.6-1.2 m and missed ramp 2; the taught path = where 073
+  // drove, within 0.1-0.3 m). Leg 2 is still the old landmark leg (OPEN_SEA_LEG, heading + a line 6.75 m away). On
+  // lmkPathOverLegs the taught LiDAR path steers while the match is good (on at lmkPathOnScore, off below
+  // lmkPathOffScore; the HOLD +-holdTolDeg limit stays), else the landmark steering. 093 leg 2: score >= 0.5 76 %.
+  uint32_t lmkPathOverLegs = (1u << 1);
+  float lmkPathOnScore = 0.6f, lmkPathOffScore = 0.45f;
   bool lpAnchor = true;
   float lpAnchorScore = 0.8f, lpAnchorGain = 0.05f, lpAnchorStepDeg = 0.3f, lpAnchorMaxDeg = 15.0f;
   float lpAnchorSum() const { return _lpAnchorSum; }   // total correction on this leg (deg, for the log / replay)
@@ -622,6 +628,7 @@ private:
   float _boost = 0, _progCm = 99;
   uint8_t _why = 0;
   uint8_t _endCode = 0;   // 04.12.: see lastEndCode()
+  bool _lmkPathNow = false;   // 05.12.: landmark leg steered on the taught path right now (lmkPathOverLegs)
   float _lpAnchorSum = 0;   // 04.12.: LiDAR heading anchor, sum on this leg
   float _ctrlErr = 0;
   // wall reading filter (median of 5)

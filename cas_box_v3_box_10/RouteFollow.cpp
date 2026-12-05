@@ -405,7 +405,7 @@ float RouteFollow::_curveDist() const {
 }
 
 bool RouteFollow::_pathSteer() const {
-  return pathLocked() && !_lmkOn && !((yawLegs >> _i) & 1u) && !((imuCurveLegs >> _i) & 1u) && (_cur().kind != HOLD || _lp.score() >= minPathScore);
+  return pathLocked() && (!_lmkOn || _lmkPathNow) && !((yawLegs >> _i) & 1u) && !((imuCurveLegs >> _i) & 1u) && (_cur().kind != HOLD || _lp.score() >= minPathScore);
 }
 
 // 24.11. (log_052, ramp turn: side boards of the taught route stopped the rover as obstacles): true when the localizer
@@ -1058,7 +1058,15 @@ void RouteFollow::_step(const Sensors& s, const WallFollow& wf) {
       }
       }   // !simpleAvoid
       const float v = fminf(_speed, vCap);     // v5: slower only close to an obstacle (else no slowing down: wheel differences stall it)
-      if (_lmkOn) { _lmkDrive(s, ry, v); return; }   // v3: landmark leg (own steering + own end)
+      // 05.12.: lmkPathOverLegs - the taught path steers while the match is good (hysteresis), else the landmark steering
+      if (_lmkOn && ((lmkPathOverLegs >> _i) & 1u)) {
+        const bool ok = pathLocked() && _lp.leg() == _i;
+        const bool was = _lmkPathNow;
+        _lmkPathNow = ok && _lp.score() >= (_lmkPathNow ? lmkPathOffScore : lmkPathOnScore);
+        if (_lmkPathNow != was) Serial.printf("[route] leg %u: %s (score %.2f)\n", (unsigned)(_i + 1),
+                                             _lmkPathNow ? "taught path steers" : "landmark steering", _lp.score());
+      } else _lmkPathNow = false;
+      if (_lmkOn && !_lmkPathNow) { _lmkDrive(s, ry, v); return; }   // v3: landmark leg (own steering + own end)
 
       // ---- where to point
       float d = 0, wy = 0, rms = 1;
@@ -1231,7 +1239,7 @@ bool RouteFollow::setLandmarkLeg(uint8_t legIdx, const LmkPhase* ph, uint8_t n, 
 }
 
 void RouteFollow::_lmkBegin() {
-  _lmkOn = false;
+  _lmkOn = false; _lmkPathNow = false;
   _lmkWhy = "";
   for (uint8_t k = 0; k < _lmkN; k++) {
     const LmkSlot& sl = _lmkSlot[k];
