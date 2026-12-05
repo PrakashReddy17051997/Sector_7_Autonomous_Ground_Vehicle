@@ -27,7 +27,7 @@ static const RouteFollow::Leg kRoute[] = {
   // legs 9-10 have no map: left wall of K (old log_027 legs 10-14, ref -183.6, wall at ~2.1 m), straight on to the wall
   // ahead (stop 1.2 m), then PARK: turn right in 90 deg steps (forward / reverse curves) until the nose points 180 deg
   // away from that wall, roll 0.2 m into the open area (RouteFollow::parkLegs).
-  {RouteFollow::HOLD, -1, RouteFollow::END_EFFORT, 0.00f,     -127.8f, 0.00f,   8.5f, 0.75f, 0.0000000, 0.0000000, 1, 0, 0, "M50-M62 arc round the pole to K corner"},  // 8
+  {RouteFollow::HOLD, -1, RouteFollow::END_EFFORT, 0.00f,     -127.8f, 0.00f,  10.5f, 0.75f, 0.0000000, 0.0000000, 1, 0, 0, "M50-M62 arc round the pole to K corner"},  // 8   // 05.12.: arc radius +1.5 m, 10.5 m (was 8.5)
   {RouteFollow::WALL, -1, RouteFollow::END_FRONT, 1.20f,     -183.6f, 2.10f,  25.0f, 0.70f, 0.0000000, 0.0000000, 1, 0, 0, "M62-M71 K wall, straight to the wall"},  // 9
   {RouteFollow::HOLD, -1, RouteFollow::END_EFFORT, 0.00f,     -362.6f, 0.00f,   0.2f, 0.75f, 0.0000000, 0.0000000, 1, 0, 0, "M71 park: nose 180 deg off the wall"},  // 10
 };
