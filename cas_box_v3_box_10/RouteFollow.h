@@ -226,7 +226,7 @@ public:
   // lmkPathOffScore; the HOLD +-holdTolDeg limit stays), else the landmark steering. 093 leg 2: score >= 0.5 76 %.
   uint32_t lmkPathOverLegs = (1u << 1);
   float lmkPathOnScore = 0.6f, lmkPathOffScore = 0.45f;
-  bool lpAnchor = true;
+  bool lpAnchor = false;   // 05.12.: off (logs 091-097: leg 2 turn ended ~6-15 deg short to the left; 090 without it -68 deg)
   float lpAnchorScore = 0.8f, lpAnchorGain = 0.05f, lpAnchorStepDeg = 0.3f, lpAnchorMaxDeg = 15.0f;
   float lpAnchorSum() const { return _lpAnchorSum; }   // total correction on this leg (deg, for the log / replay)
   float avoidEnterM = 0.70f;  // corridor ahead shorter -> obstacle handling
