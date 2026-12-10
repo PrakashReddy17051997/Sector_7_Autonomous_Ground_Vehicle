@@ -1112,6 +1112,11 @@ void RouteFollow::_step(const Sensors& s, const WallFollow& wf) {
                                              _lmkPathNow ? "taught path steers" : "landmark steering", _lp.score());
       } else _lmkPathNow = false;
       if (_lmkOn && !_lmkPathNow) { _lmkDrive(s, ry, v); return; }   // v3: landmark leg (own steering + own end)
+      // 10.12. (log_102 270-340 s): while the taught path steered leg 2, _lmkDrive never ran, so neither the STOP wall
+      // (3 m before the wall ahead) nor the path end could end the leg - the rover drove to 0.5 m from the wall, the
+      // obstacle detour took over and turned LEFT instead of the leg 3 right turn. Now the landmark leg's own ends are
+      // checked on every scan, also while the path steers.
+      if (_lmkOn && _lmkPathNow && _lmkDrive(s, ry, v, true)) return;
 
       // ---- where to point
       float d = 0, wy = 0, rms = 1;
@@ -1295,7 +1300,7 @@ void RouteFollow::_lmkBegin() {
 
 // DRIVE on a landmark leg: phases by distance, PID / heading anchor from landmark lines, own leg end.
 // Obstacle handling, stuck detection and SafetyGuard ran before this (same as every leg).
-bool RouteFollow::_lmkDrive(const Sensors& s, float ry, float v) {
+bool RouteFollow::_lmkDrive(const Sensors& s, float ry, float v, bool endOnly) {
   const Leg& L = _cur();
   // where on the leg: the locked localizer (scaled to the table's metres) beats effort (log_031: effort 40 % ahead)
   const bool lpOk = _lpOn && pathLocked() && _lp.leg() == _i && _lp.sEnd() > 0.5f && !((lmkOdoLegs >> _i) & 1u);   // 19.11.
@@ -1335,6 +1340,7 @@ bool RouteFollow::_lmkDrive(const Sensors& s, float ry, float v) {
   }
   // last resort: far beyond the taught distance and still no end -> next leg (no endless drive)
   if (_eff > 2.5f * L.effort + 3.0f) { _forced++; _nextLeg(s, "landmark leg: last resort"); return true; }
+  if (endOnly) return false;   // 10.12.: the taught path steers this scan - only the leg ends above were checked
   // HOLD phase (no landmark planned): the taught path when the localizer is locked and matches well, else the course
   // 26.11.: lmkPathLegs - the taught path also steers an odometry-only leg whenever no line steers this scan
   const bool lpSteer = _lpOn && pathLocked() && _lp.leg() == _i && _lp.sEnd() > 0.5f;

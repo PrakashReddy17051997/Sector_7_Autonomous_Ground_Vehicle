@@ -797,5 +797,5 @@ private:
   bool _lvDone = true;
   bool _lmkPath = false;              // last step steered on the taught path (HOLD phase / after the end)
   void _lmkBegin();
-  bool _lmkDrive(const Sensors& s, float ry, float v);
+  bool _lmkDrive(const Sensors& s, float ry, float v, bool endOnly = false);   // 10.12.: endOnly = leg-end checks only
 };
