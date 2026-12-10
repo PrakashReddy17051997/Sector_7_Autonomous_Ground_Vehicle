@@ -28,7 +28,9 @@ static const RouteFollow::Leg kRoute[] = {
   // ahead (stop 1.2 m), then PARK: turn right in 90 deg steps (forward / reverse curves) until the nose points 180 deg
   // away from that wall, roll 0.2 m into the open area (RouteFollow::parkLegs).
   {RouteFollow::HOLD, -1, RouteFollow::END_EFFORT, 0.00f,     -127.8f, 0.00f,  16.6f, 0.75f, 0.0000000, 0.0000000, 1, 0, 0, "M50-M62 arc round the pole to K corner"},  // 8   // 05.12.: arc mean radius 5.4 m, 11.1 m (was 8.5)
-  {RouteFollow::WALL, -1, RouteFollow::END_FRONT, 1.20f,     -183.6f, 2.10f,  25.0f, 0.70f, 0.0000000, 0.0000000, 1, 0, 0, "M62-M71 K wall, straight to the wall"},  // 9
+  // 10.12. (log_103): leg 9 held 2.3 m from the K wall and drove into the snow piles on its right -> 0.875 m = the
+  // rover's left side 0.75 m from the wall (LiDAR centre + LIDAR_SIDE_CM 12.5 cm). Was 2.10.
+  {RouteFollow::WALL, -1, RouteFollow::END_FRONT, 1.20f,     -183.6f, 0.875f, 25.0f, 0.70f, 0.0000000, 0.0000000, 1, 0, 0, "M62-M71 K wall, straight to the wall"},  // 9
   {RouteFollow::HOLD, -1, RouteFollow::END_EFFORT, 0.00f,     -362.6f, 0.00f,   0.2f, 0.75f, 0.0000000, 0.0000000, 1, 0, 0, "M71 park: nose 180 deg off the wall"},  // 10
 };
 
@@ -103,7 +105,7 @@ bool RouteFollow::start(const Sensors& s, const WallFollow& wf, uint8_t i, float
   _lpOkMs = 0;
   _speed = speed;
   _hasRun = true;
-  _eff = 0; _I = 0; _seen = _lostN = _foundN = _frN = 0; _lowN = 0; _pivoting = false; _yawDesInit = false; _climbN = 0; _climbUntil = 0; _hN = 0; _held = false;   // 10.12.
+  _eff = 0; _I = 0; _seen = _lostN = _foundN = _frN = 0; _lowN = 0; _pivoting = false; _yawDesInit = false; _climbN = 0; _climbUntil = 0; _hN = 0; _held = false; _r2Reset();   // 10.12.
   _stuckN = 0; _backups = 0; _refMs = 0; _forced = 0;
   _wN = 0; _drift = 0; _pivotEndMs = 0;
   _stopAfter = singleLeg ? i : 255;
@@ -348,7 +350,7 @@ void RouteFollow::_jumpToLeg(const Sensors& s, uint8_t k, float qx, float qy, co
   snprintf(_endInfo, sizeof(_endInfo), "leg %u: %s", (unsigned)(_i + 1), why);
   _i = k;
   _loc.beginLeg(_i);
-  _eff = 0; _I = 0; _seen = _lostN = _foundN = _frN = 0; _lowN = 0; _pivoting = false; _yawDesInit = false; _hN = 0; _held = false;   // 10.12.
+  _eff = 0; _I = 0; _seen = _lostN = _foundN = _frN = 0; _lowN = 0; _pivoting = false; _yawDesInit = false; _hN = 0; _held = false; _r2Reset();   // 10.12.
   _backups = 0; _stuckN = 0; _wN = 0; _vetoLogged = false; _climbN = 0; _climbUntil = 0;
   _peInit = false; _noTurnEff = -99; _gapDeviating = false; _gapRefOn = false; _gapLaneOn = false; _gapLastMs = 0;
   _curveLeg = -1; _curveDriveLeg = -1; _startTurn = false; _parkMs = 0;
@@ -491,7 +493,8 @@ float RouteFollow::_scanChangeCm(const Sensors& s) const {
 // Sets the target for _control: e = wanted - current heading (deg, + = left), v = forward command,
 // fwd = roll forwards (else backwards, e.g. obstacle ahead). Called from the 4 Hz _step.
 void RouteFollow::_drive(float e, float v, bool fwd) {
-  if (fwd && _state == DRIVE && !_gapDeviating) e += _wallBias;   // 19.11.: wall keep-off (log_048 leg 6)
+  if (fwd && _state == DRIVE && !_gapDeviating) e += _wallBias + _r2Err;   // 19.11.: wall keep-off; 10.12.: ramp 2 board
+  if (fwd && _state == DRIVE && _r2Err != 0) e = _clamp(e, -gapRollMaxDeg, gapRollMaxDeg);   // 10.12.: roll, never a K-turn on the ramp
   if (fwd && _gapOk && _state == DRIVE) _gapSteer(e, v);   // v6: curved avoidance bends the route direction
   else if (_state != DRIVE) _gapDeviating = false;
   _tgtYaw = _wrap(_stepRy + e);              // absolute target, from the snapshot heading of this step
@@ -676,7 +679,7 @@ void RouteFollow::_nextLeg(const Sensors& s, const char* how) {
   _lpAnchorSum = 0;
   _i++;
   _loc.beginLeg(_i);
-  _eff = 0; _I = 0; _seen = _lostN = _foundN = _frN = 0; _lowN = 0; _pivoting = false; _yawDesInit = false; _hN = 0; _held = false;   // 10.12.
+  _eff = 0; _I = 0; _seen = _lostN = _foundN = _frN = 0; _lowN = 0; _pivoting = false; _yawDesInit = false; _hN = 0; _held = false; _r2Reset();   // 10.12.
   _backups = 0; _stuckN = 0; _wN = 0; _vetoLogged = false; _climbN = 0; _climbUntil = 0;
   _lmkBegin();
   _state = TURN;
@@ -934,8 +937,10 @@ void RouteFollow::_step(const Sensors& s, const WallFollow& wf) {
         // there (SafetyGuard ultrasonic + tilt stay on).
         _gapOk = false;                                              // v6: _obsDetect sets it for this step
         _wallBias = 0;                                               // 19.11.: _obsDetect sets it (not on the slope)
+        _r2Err = 0;                                                  // 10.12.: _r2Step sets it (ramp 2 sign board)
         if (!ramp && _obsDetect(s, L, now, vCap)) return;
       }
+      _r2Step(s);                                                    // 10.12.: ramp 2 sign board (leg 2 only)
       const float v = fminf(_speed, vCap);     // v5: slower only close to an obstacle (else no slowing down: wheel differences stall it)
       // 05.12.: lmkPathOverLegs - the taught path steers while the match is good (hysteresis), else the landmark steering
       if (_lmkOn && ((lmkPathOverLegs >> _i) & 1u)) {
@@ -1733,4 +1738,73 @@ void RouteFollow::_avoidCurve(const Sensors& s, const Leg& L, float ry, uint32_t
   if (fabsf(_outV) > 0.02f) return;
   _state = DRIVE; _lowN = 0; _gapOdo = _odo; _gapLastMs = now;
   strlcpy(_msg, "curving round the obstacle", sizeof(_msg));
+}
+
+// ---- 10.12. (log_103) RAMP 2 SIGN BOARD (see r2Leg in RouteFollow.h) ------------------------------------------------
+// distance (m) to the wall ahead: median of the 5 front beams (-8 .. +8 deg), then median of the last 3 scans (single
+// wrong scans: log_094 6.8 m among 10.4 / 9.2). 0 = not known.
+float RouteFollow::_r2Front(const Sensors& s) {
+  float v[5]; uint8_t n = 0;
+  const uint8_t ks[5] = {88, 89, 0, 1, 2};
+  for (uint8_t j = 0; j < 5; j++) { const uint16_t cm = s.lidarCm(ks[j]); if (cm >= 25) v[n++] = cm / 100.0f; }
+  if (n < 3) return _r2Flast;                      // no front return this scan: keep the last value
+  for (uint8_t a = 1; a < n; a++) for (uint8_t b = a; b > 0 && v[b] < v[b - 1]; b--) { const float t = v[b]; v[b] = v[b - 1]; v[b - 1] = t; }
+  _r2F[_r2Fn % 3] = v[n / 2]; _r2Fn++;
+  if (_r2Fn < 3) return 0;
+  float a = _r2F[0], b = _r2F[1], c = _r2F[2];
+  _r2Flast = fmaxf(fminf(a, b), fminf(fmaxf(a, b), c));
+  return _r2Flast;
+}
+
+// the board: LiDAR points right of the nose (0.15 .. 2.8 m), 0.5 m behind .. 3 m ahead; the 10 cm lateral band
+// (+-12 cm) with the most points, >= 5 points spread >= 0.5 m along the nose = a flat thing beside the course.
+// Checked offline on logs 094 / 097 / 099 / 100 / 103: seen from ~6 m before the wall, d 2.1-2.7 m there.
+bool RouteFollow::_r2Board(const Sensors& s, float& d) const {
+  float al[Sensors::kLidarPoints], lt[Sensors::kLidarPoints];
+  uint8_t n = 0;
+  for (uint8_t k = 0; k < Sensors::kLidarPoints; k++) {
+    const uint16_t cm = s.lidarCm(k);
+    if (cm < 15) continue;
+    const float a = (k * 4.0f + 2.0f) * DEG_TO_RAD, r = cm / 100.0f, x = r * cosf(a), y = r * sinf(a);   // y + = right
+    if (x < -0.5f || x > 3.0f || y < 0.15f || y > 2.8f) continue;
+    al[n] = x; lt[n] = y; n++;
+  }
+  if (n < 5) return false;
+  uint8_t best = 0;
+  for (float c = 0.15f; c <= 2.801f; c += 0.05f) {
+    uint8_t cnt = 0; float lo = 9, hi = -9, sum = 0;
+    for (uint8_t i = 0; i < n; i++) if (fabsf(lt[i] - c) <= 0.12f) { cnt++; sum += lt[i]; lo = fminf(lo, al[i]); hi = fmaxf(hi, al[i]); }
+    if (cnt >= 5 && hi - lo >= 0.5f && cnt > best) { best = cnt; d = sum / cnt; }
+  }
+  return best > 0;
+}
+
+void RouteFollow::_r2Step(const Sensors& s) {
+  _r2Err = 0;
+  if (_i != r2Leg) return;
+  const float F = _r2Front(s);
+  const float m = legMetres();
+  const float dm = (_r2M0 < 0) ? 0 : fmaxf(m - _r2M0, 0.0f);
+  _r2M0 = m;
+  if (F <= 0 || effortFrac() < r2MinEffFrac) return;
+  const bool locked = pathLocked() && _lp.leg() == _i;
+  if (locked) _r2Lat = fmaxf(_r2Lat, _lp.shiftAt(_lp.s()) - _lp.crossTrack());   // how far right of the taught path now
+  // (3) board beside / ahead-right: keep the right side r2GapM from it
+  float d = 0;
+  const bool seen = F <= r2BoardFromM && F >= r2BoardToM && _r2Board(s, d);
+  _r2Hits = (uint8_t)(((_r2Hits << 1) | (seen ? 1 : 0)) & 7);
+  if (seen) _r2D = (_r2D > 0) ? 0.5f * (_r2D + d) : d;
+  if (seen && (((_r2Hits & 1) + ((_r2Hits >> 1) & 1) + ((_r2Hits >> 2) & 1)) >= 2)) {
+    const float want = lidarSideCm / 100.0f + r2GapM;
+    _r2Err = _clamp(-r2GainDegPerM * (_r2D - want), -r2MaxDeg, r2MaxDeg);   // - = right (board too far)
+    if (!_r2BoardSaid) { _r2BoardSaid = true; Serial.printf("[route] ramp 2: sign board %.2f m right, keeping %.2f m\n", _r2D, want); }
+    snprintf(_msg, sizeof(_msg), "leg 2: sign board %.2f m (keep %.2f)", _r2D, want);
+    return;
+  }
+  // (2) no map match: dead-reckon the shift before the ramp
+  if (!locked && F <= r2StartM && F >= r2BoardToM && _r2Lat < r2ShiftM) {
+    _r2Err = -r2DrDeg;
+    _r2Lat += dm * sinf(r2DrDeg * DEG_TO_RAD);
+    if (!_r2Said) { _r2Said = true; Serial.printf("[route] ramp 2: no map match - moving %.2f m right before the ramp (wall %.1f m)\n", r2ShiftM, F); }
+  }
 }

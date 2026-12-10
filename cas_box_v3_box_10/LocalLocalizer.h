@@ -89,6 +89,14 @@ public:
   float headingErrorToWaypoint(float minAheadM) const;
   // signed distance (m) from the straight-line piece the rover is on, + = left of the path (06.11.)
   float crossTrack() const;
+  // 10.12. (log_103): LATERAL SHIFT of the taught path on one leg - the rover follows a line offRightM to the right of
+  // the taught path from sFull on (eased in linearly from s0, m along the taught path). headingErrorToWaypoint and
+  // crossTrack use the shifted line; leg end / progress / the map stay the taught ones. Not on a snow drive path leg
+  // (that is its own line). off 0 = no shift.
+  void setShift(uint8_t leg, float s0, float sFull, float offRightM) {
+    if (leg < kShiftLegs) { _shS0[leg] = s0; _shS1[leg] = sFull; _shOff[leg] = offRightM; }
+  }
+  float shiftAt(float sM) const;   // shift (m, + = right) of the current leg at sM along its taught path
   void waypoint(float minAheadM, float& lx, float& ly) const;          // that waypoint (leg frame, m)
   void waypointGlobal(float minAheadM, float& gx, float& gy) const;    // ... in the web map frame
   uint8_t waypoints() const { return _nWp; }
@@ -118,6 +126,8 @@ private:
   uint8_t _leg = 0;
   float _x = 0, _y = 0, _th = 0, _off = 0, _score = 0;
   uint16_t _pi = 0;
+  static const uint8_t kShiftLegs = 8;
+  float _shS0[kShiftLegs] = {0}, _shS1[kShiftLegs] = {0}, _shOff[kShiftLegs] = {0};
   bool _ok = false, _first = true, _atEnd = false;
   uint8_t _lost = 0;
   uint8_t _relocWait = 0;       // 25.11.: scans until the next lost-search may run (see _relocate)

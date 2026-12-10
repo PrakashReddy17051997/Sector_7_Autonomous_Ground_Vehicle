@@ -262,7 +262,7 @@ void setup() {
   snprintf(boxPassword, sizeof(boxPassword), "CASbox%02d", BOX_ID);
   uint8_t channel = (BOX_ID % 2) ? 1 : 11;
 
-  hmi.setTitle(String("CAS Box ") + BOX_ID + " - fw 10.12d clean");   // 10.12.: the firmware shows in the page title
+  hmi.setTitle(String("CAS Box ") + BOX_ID + " - fw 10.12e board");   // 10.12.: the firmware shows in the page title
   // 10.12.: the phone kept the OLD /mission.js and /countdown.js of an earlier firmware (no drop-down after flashing):
   // every response from the box says "do not cache"
   DefaultHeaders::Instance().addHeader("Cache-Control", "no-store, max-age=0");
@@ -316,6 +316,13 @@ void setup() {
   mission.route.obsSideKeepCm = OBS_SIDE_KEEP_CM;
   mission.route.lidarNoseCm = LIDAR_NOSE_CM;
   mission.route.lidarSideCm = LIDAR_SIDE_CM;
+  // 10.12. (log_103) taught-path shifts to the RIGHT (leg index, from s, full at s, metres; s = m along the taught path):
+  //  leg 5: ice piles on the left 7-11 m into the leg -> 0.3 m right from 5 m (full at 7 m) to the leg end
+  //  leg 2: ramp 2 sign board -> 0.9 m right from the wall ahead at 10.5 m (s 26.2) to 7 m (s 29.7, ramp start);
+  //         the board keeping (RouteFollow r2Leg) does the last 0.4 m gap and the no-match case
+  // (normal path only - the snow drive path is its own line)
+  mission.route.setPathShift(4, 5.0f, 7.0f, 0.30f);
+  mission.route.setPathShift(1, 26.2f, 29.7f, 0.90f);
   mission.route.lidarRearCm = LIDAR_REAR_CM;
   if (OPEN_SEA_LEG) mission.route.setLandmarkLeg(OPEN_SEA_LEG - 1, kOpenSea, LMK_COUNT(kOpenSea));
   mission.needHeartbeat = !MISSION_QUIET;   // phone off -> the mission must run without the page heartbeat

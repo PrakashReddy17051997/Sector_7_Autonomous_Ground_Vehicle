@@ -172,12 +172,33 @@ float LocalLocalizer::crossTrack() const {
   const float dx = L.path[2 * _wp[k + 1]] * 0.01f - ax, dy = L.path[2 * _wp[k + 1] + 1] * 0.01f - ay;
   const float len = sqrtf(dx * dx + dy * dy);
   if (len < 1e-3f) return 0;
-  return (dx * (_y - ay) - dy * (_x - ax)) / len;
+  return (dx * (_y - ay) - dy * (_x - ax)) / len + shiftAt(s());   // 10.12.: from the shifted line (+ = left of it)
+}
+
+float LocalLocalizer::shiftAt(float sM) const {
+  if (_leg >= kShiftLegs || _shOff[_leg] == 0) return 0;
+  if (SnowMode::pathLeg() && _leg < sizeof(LocalPathSnow::kPath) / sizeof(LocalPathSnow::kPath[0]) && LocalPathSnow::kPath[_leg])
+    return 0;                                      // snow drive path: its own line, no shift
+  const float a = _shS0[_leg], b = _shS1[_leg];
+  if (sM <= a) return 0;
+  if (sM >= b || b <= a) return _shOff[_leg];
+  return _shOff[_leg] * (sM - a) / (b - a);
 }
 
 float LocalLocalizer::headingErrorToWaypoint(float lookM) const {
   float tx, ty;
   waypoint(lookM, tx, ty);
+  // 10.12.: shifted line - move the target sideways by the shift at the target (right normal of the path there)
+  const float sh = shiftAt(s() + lookM);
+  if (sh != 0) {
+    const Leg L = legOf(_leg);
+    int i = (int)((s() + lookM) * 4.0f);
+    if (i > (int)L.nPath - 2) i = (int)L.nPath - 2;
+    if (i < 0) i = 0;
+    const float dx = (L.path[2 * i + 2] - L.path[2 * i]) * 0.01f, dy = (L.path[2 * i + 3] - L.path[2 * i + 1]) * 0.01f;
+    const float len = sqrtf(dx * dx + dy * dy);
+    if (len > 1e-3f) { tx += sh * dy / len; ty -= sh * dx / len; }
+  }
   const float dx = tx - _x, dy = ty - _y;
   if (dx * dx + dy * dy < 0.04f) return 0;     // on top of the leg end: hold the heading
   return wrapPi(atan2f(dy, dx) - _th);
