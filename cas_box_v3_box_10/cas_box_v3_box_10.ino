@@ -1,24 +1,13 @@
 // =============================================================================================
-//  CAS Box - starter program for the sensor box on the WAVE ROVER
-//  >>> cas_box_v3_box_10 (24.11.2026): copy of cas_box_v3 for BOX 10 + ROVER 10 (BOX_ID 10, trim start 0.0,
-//      left ultrasonic switched off, side stop needs a real LiDAR return). Flash THIS folder only on box 10. <<<
-//  Case Study Cooperative and Autonomous Systems, version 1.0 (2026-10-15)
-//  + DriveLog (drive recording to flash) and SafetyGuard (emergency stop layer), 2026-10-22
-//  v3 (2026-11-10, branch prakash_v3):
-//    - START ALIGN: put the rover down facing ANY direction at the start; it finds its heading from
-//      the LiDAR (full-circle match to the leg map), turns on the spot to the path, then drives.
-//    - LANDMARK LEGS: the Open Sea (leg 2) is driven on landmark lines - wall behind = heading anchor,
-//      store front = side PID at 6.75 m, wall ahead = stop (LandmarkLeg.h, LandmarkRoute.h).
-//    - MISSION RADIO: phone off the Wi-Fi during the mission (rover link untouched), double tap on
-//      the box -> Wi-Fi open again + IMU recording /tap_NNN.csv with GPS clock (MissionRadio.h).
-//  v4 (2026-11-11, from v3 + the IMU/wall/obstacle work of 05.11.; STEP6_2026-11-11.md):
-//    - SMART OBSTACLES: new things on the locked path are seen from 1.5 m (v3: 0.45 m - with the 2 s S-curve
-//      stop the rover rolled into them); stop for an obstacle = FIRM (0.6 s); a moving one (person) is waited
-//      for, a static one is driven around at once (width from the LiDAR, free side, back to the line).
-//      Switch SMART_OBSTACLES below. Closed-loop test on the real route code: tools/v4_test/obstacle_sim.
-//    - v4b SMOOTH REROUTE: a static obstacle seen 1.2-3.5 m ahead is passed on a planned smooth curve (out, beside
-//      it, back onto the taught path) without stopping; re-checked every scan, falls back to stop + 45 deg detour.
-//      Switch: mission.route.smoothReroute (RouteFollow.h).
+//  CAS Box - Sector 7 route program for the sensor box on the WAVE ROVER (branch prakash_v6_092_093, 10.12.2026)
+//  Built on the course starter program (version 1.0, 2026-10-15). What runs here:
+//    - MISSION: the taught route leg by leg on LiDAR + gyro (RouteFollow.h; leg 2 = Open Sea landmark leg),
+//      start check from any heading, K-turn curves (no turn on the spot), curved obstacle avoidance, park at K.
+//    - Driving mode (Mission / Countdown cards): Normal, Snow (snow wall maps), Snow + snow drive path (SnowMode.h).
+//    - Countdown start at a set time (Countdown.h), phone off during the mission, double tap / lift / tilt opens
+//      the Wi-Fi again (MissionRadio.h, LiftGuard.h), drive log to flash (DriveLog.h), SafetyGuard stop layer.
+//    - Gentle driving: 2 s S-curve speed ramps (MotorShaper.h), progressive push when the rover is held.
+//  Flash: arduino-cli compile --upload -p <port> -b esp32:esp32:esp32:PartitionScheme=no_ota --clean .
 // =============================================================================================
 //
 //  WHAT IT DOES
@@ -273,7 +262,7 @@ void setup() {
   snprintf(boxPassword, sizeof(boxPassword), "CASbox%02d", BOX_ID);
   uint8_t channel = (BOX_ID % 2) ? 1 : 11;
 
-  hmi.setTitle(String("CAS Box ") + BOX_ID + " - fw 10.12c snow");   // 10.12.: the firmware shows in the page title
+  hmi.setTitle(String("CAS Box ") + BOX_ID + " - fw 10.12d clean");   // 10.12.: the firmware shows in the page title
   // 10.12.: the phone kept the OLD /mission.js and /countdown.js of an earlier firmware (no drop-down after flashing):
   // every response from the box says "do not cache"
   DefaultHeaders::Instance().addHeader("Cache-Control", "no-store, max-age=0");
@@ -544,7 +533,7 @@ void loop() {
     hmi.showValue("drive.v_w", String(shaper.v(), 3) + " / " + String(shaper.w(), 3));
     hmi.showValue("motor.slope", String(shaper.slopeFactor(), 2) + " / boost " + String(shaper.boost, 2));
     hmi.showValue("route.ctrl", "err " + String(mission.route.ctrlErrDeg(), 1) + " deg, progress " +
-                  String(mission.route.progressCm(), 1) + " cm" + (mission.route.onYawLeg() ? ", YAW-ONLY leg" : "") +
+                  String(mission.route.progressCm(), 1) + " cm" +
                   (sensors.imuOk() ? "" : ", IMU INVALID"));
     hmi.showValue("route.track", "look " + String(mission.route.lookAhead(), 2) + " m, off path " +
                   String(mission.route.crossTrack() * 100.0f, 0) + " cm (+ = left), I " + String(mission.route.xteI(), 1) +

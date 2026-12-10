@@ -1,68 +1,25 @@
 #pragma once
-// RouteFollow - teach & repeat: drives the route of the teaching run (now log_013) leg by leg with
-// LiDAR + gyro. GPS is NOT used (RULE_COMBINED: leg ends = landmark + LiDAR end scan).
+// RouteFollow - teach & repeat: drives the taught route leg by leg on LiDAR + gyro (state of 10.12.2026).
 //
-// THE ROUTE (kRoute in RouteFollow.cpp, made by tools/make_legs.py from the tagged Mark presses)
-//   17 legs (log_013), each:  kind   WALL = follow the wall on side L/R at dSet,  HOLD = keep a heading
-//                   ref    direction of the leg in the "route yaw" frame (= gyro yaw of log_009)
-//                   end    landmark that ends the leg: wall LOST, wall FOUND (closer than endArg),
-//                          FRONT (something ahead closer than endArg), or EFFORT only
-//                   effort how much driving the leg took in log_009 = sum(forward wheel cmd * s)
-//                   gate   the landmark counts only after gate * effort (no early false end)
-//   Between two legs: TURN on the spot (wheels +-0.5) to the next ref.
-//
-// LOCALISATION (why it works without GPS)
-//   heading:  routeYaw = gyroYaw + offset. offset is set at the start from the wall
-//             (rover parallel to the B facade: offset = ref - (yaw + wall angle)) and corrected on
-//             every WALL leg: measured wall direction vs taught ref, 5 % per scan. log_009: the
-//             wall directions of the route stay within 1-3 deg over 10 minutes -> the gyro holds.
-//   progress: effort since the leg start (the same rover on the same ground needs the same
-//             effort) + the landmark at the end of the leg. A leg that needs much more effort than
-//             taught -> AUTOMATIC switch to the next leg (autoAdvance, 2026-10-24): after
-//             advanceEffortFrac (1.3) * taught + 2 the leg counts as driven. Also on every leg:
-//             after the gate, GPS inside 3 m of the taught end point ends the leg (zone help).
-//             Only a stuck rover (5 back-ups) or a blocked way (3 x) still pauses - safety.
-//   GPS:      zone check at each leg end (warning if > zoneWarnM from the taught end point), and on
-//             EFFORT legs the leg may end early inside 2 m of the taught end (if GPS is not blind).
-//             Leg 8 (open diagonal, no walls): heading pulled towards the taught end point, at most
-//             +-15 deg from the taught heading.
-//
-// CONTROL (2026-10-29, second version after the field test log_014 - see _control in RouteFollow.cpp)
-//   heading:  every loop pass on the live gyro yaw (50 Hz). Corrections are PIVOTS closed on the
-//             gyro (a wheel difference does not turn this rover): error > corrDeg (8) after >= 0.6 s of
-//             rolling, or > 25 at once -> pivot until the heading is reached minus what it still
-//             turns (rate * 0.15 s). It aims a little past the target by the rover's own drift
-//             (learned, ~3 deg/s to the right) so the drift brings it back instead of the next pivot.
-//   WALL leg: yawDes = wall direction + approach atan((d - dSet) / lookAheadM 1.5 m), max +-15 deg;
-//             the wall direction / distance are the median of the last 5 readings, a reading 8 deg
-//             off that median is dropped (single scans fitting a corner or a gap: log_014).
-//             No valid wall -> keep ref (gaps, doors).
-//   start:    WALL leg: the rover must stand parallel to the wall (+-15 deg), else "turn rover
-//             parallel" - log_0014 started at -54 deg and the whole leg was off.
-//   closer than hardStopM (0.45 m) ahead: always obstacle handling (the static filter only for
-//             0.45 - 0.7 m); a leg that ends at a wall ahead (END_FRONT) ends there.
-//   obstacle: corridor ahead < avoidEnterM -> wait 3 s (people pass), then sidestep: turn on the
-//             spot to the closest free direction (20..60 deg, never right on the raised path),
-//             drive until the leg direction is free again, turn back parallel, hold the wall
-//             direction for ~1.5 m, then back to the set distance. No free direction 3x -> PAUSE.
-//             (tools/sim_route.py: box on the facade path passed with 0.36 m clearance)
-//   stuck:    commanded to move but the LiDAR scan changed < 2.5 cm and yaw < 3 deg in 2 s,
-//             twice -> back up 1.5 s; third time in a leg -> PAUSE "stuck".
-//   (log_010: -0.10/+0.50 for 25 s without moving - this cannot happen any more)
-//
+// THE ROUTE  kRoute in RouteFollow.cpp: legs 1-4 from log_027, 5-7 from log_056, 8 = hand-made arc round the
+//            pole, 9 = K wall to the wall ahead, 10 = park. Per leg: kind (WALL = keep a wall at dSet, HOLD = keep
+//            a heading / follow the taught path), ref (route yaw), how it ends (wall lost / found, wall ahead,
+//            effort = distance), effort (taught length, ~1.03 m per unit) and gate (share before an end counts).
+//            Leg 2 (Open Sea) is a LANDMARK leg (LandmarkRoute.h kOpenSea): wall behind = heading anchor, store
+//            front = side PID, wall ahead = stop; the taught path steers it while the LiDAR match is good.
+//            Legs 7-8 are IMU CURVE legs (heading = taught path direction at the distance driven).
+// LOCALISATION  routeYaw = gyro yaw + offset (offset from the start check and the walls). LocalLocalizer matches
+//            every scan against the leg map (LocalPath.h, or LocalPathSnow.h in snow mode) -> pose on the taught
+//            path, cross-track and the "path end" leg end (only with a good match). RouteLocalizer (RouteMap.h)
+//            gives the end-scan check of the old leg-end rule. GPS: zone cross-check only (GPS ZONES below).
+// CONTROL    _control every loop pass: rolling PD heading hold with trim learning; a bigger error -> K-turn
+//            (both wheels the same direction, forward / backward pieces, never a turn on the spot).
+// PROGRESS   effort = forward wheel command x time, NOT counted while HELD (range ahead / behind unchanged for
+//            1.5 s); then the push rises progressively up to the wheel limit (heldOn).
+// OBSTACLES  front distance from LiDAR + front ultrasonic; new things (not in the leg map) -> curved avoidance:
+//            curve round while rolling, inside 35 cm stop + backward curve. Walls of the taught map are not
+//            obstacles. Stuck (scene unchanged 8 s) -> climb push, then back up; 5 back-ups -> PAUSE.
 //   Used by Mission (plan "route"); see Mission.h.
-//
-// LIDAR LOCALISATION (added 2026-10-28, RouteLocalizer + RouteMap.h from tools/make_segments.py)
-//   endRule = RULE_COMBINED (default): a leg ends only where the live LiDAR scan looks like the scan
-//             recorded at the END of that leg in the teaching run:
-//               end = (landmark event && scan looks like the end) || clear dip of the end-scan cost
-//             no GPS zone, last resort after lastResortFrac (1.8) x taught effort + 2.
-//             Replay on the logs (make_segments.py --check): log_011 median error at the leg ends
-//             14.3 -> 8.4 m, worst 20.3 -> 11.6 m; log_010 1.6 -> 5.5 m median, worst 7.4 -> 9.2 m.
-//             Not field-tested yet: compare in the next test, endRule = RULE_OLD gives the old rule.
-//   staticFilter (default on): something in the corridor ahead starts the obstacle handling only if
-//             the teaching run did NOT see it there (walls ahead at turns, railings, ramp edges are
-//             static). log_011: 139 events -> 24. SafetyGuard still stops at 25-30 cm for anything.
 #include <Arduino.h>
 #include <math.h>
 #include "Sensors.h"
@@ -98,45 +55,11 @@ public:
   // log_013 route: leg 4 (M5-M10, ramp up/down), leg 5 (M10-M13, ramp), leg 11 (M23-M28, ramp).
   // log_026 (06.11.): leg 4 (M16-M37) holds the ramp (160 s above 4 deg pitch, up to 18 deg)
   uint32_t rampLegs = (1u << 1) | (1u << 5);   // legs 2 (log_027 M15-M34) and 6 (log_056 M47-M48, ramp 3) hold the ramps
-  // YAW-ONLY legs (bit i = leg i+1), 06.11.: open area / ramp, where the LiDAR match is weak (replay of
-  // log_025 on the log_026 map located legs 1-4 at 90-100 %; legs 2 and 11 are the open areas). On these legs the
-  // rover does NOT steer on the LiDAR path: it holds the taught heading ref in the route yaw frame
-  // (relative gyro yaw + the offset corrected on the wall legs before). The leg ends on the taught
-  // distance (effort) + the LiDAR end-scan match. Obstacle handling and SafetyGuard stay on; the LiDAR
-  // localiser keeps running so it can lock again on the next leg.
-  // 19.11. (log_042): landmark legs that use ODOMETRY only - the locked localizer neither sets their distance nor
-  // ends them (it jumped 4 m ahead on legs 8-9 and ended them early). Bit i = leg i+1.
-  uint32_t lmkOdoLegs = 0;   // 26.11.: legs 8/9 (pole, log_027) are gone - legs 5-11 are log_056 path legs
-  // 26.11. (log_055, box 10): leg 9 drove its first 3 m on the bare IMU course, ~20 deg right into the kerb, and the
-  // wall ahead was never seen -> it ended on distance and leg 10 turned 70 deg right in the open area. Now:
-  //   lmkPathLegs     the taught path STEERS whenever no landmark line steers (HOLD phase, no line, on slope) and the
-  //                   localizer is locked with score >= minPathScore - even on an odometry-only leg (it still neither
-  //                   sets the distance nor ends the leg: lmkOdoLegs)
-  //   lmkNeedEndLegs  a DISTANCE end counts only when the locked localizer agrees (near the taught path end);
-  //                   otherwise PAUSE (no 70 deg turn in the wrong place). After Resume the end is taken.
-  //   restartLegs     the leg begins like a fresh start: stand, LiDAR start check (alignSearch +-0.8 m) -> new heading
-  //                   offset + localizer pose. Not sure -> drive on with the gyro, never turn on a doubtful check.
-  //                   Leg 9 = after the pole, on flat ground (leg 8 begins still tilted at the ramp end).
-  // 26.11.: 0 since the log_056 route (legs 5-11 are taught-path legs, not landmark legs); set a bit to use them again
-  uint32_t lmkPathLegs = 0;
-  uint32_t lmkNeedEndLegs = 0;
-  uint32_t restartLegs = 0;
   uint32_t parkLegs = (1u << 9);   // 27.11.: leg 10 = parking turn (180 deg, right, in steps) - see _nextLeg
   // 27.11. (log_063): then reverse to the wall behind (_parkReverse): stop at LiDAR rear <= parkRearCm + parkStopLeadCm
   // (the 2 s soft stop rolls ~0.2 m) or back US <= parkBackUsCm; speeds (0.15 does not move rover 7 on the ground)
   float parkRearCm = 38.0f, parkStopLeadCm = 20.0f, parkRevV = 0.25f, parkRevSlowV = 0.20f, parkMaxBackM = 8.0f;
   int parkBackUsCm = 27;
-  // 26.11. (logs 042 / 055): the pitch/roll "level" was taken only at start(): box 10 read +0.5 deg at building B and
-  // -2.5..-3 deg on the flat ground after ramp 3 -> 27-58 % of legs 9-10 counted as "on a slope" and the landmark legs
-  // ignored the wall ahead. Now a new level is taken in every leg: median of the first relevelS of DRIVE, only if steady
-  // (max - min <= relevelSpreadDeg); never on a ramp leg or the leg right after one (begins on the ramp end).
-  // 26.11. (log_057): OFF - leg 5 of the log_056 route begins on the slope before ramp 3 (pitch +4.2, steady), that
-  // became the level, the flat ground after it read 5-7 deg off -> the localizer saw "tilted" for 37 % of leg 5, lost
-  // the path and missed the left turn into the ramp. It was only needed for the log_027 landmark legs 8-9 (gone).
-  bool relevelLegs = false;
-  float relevelS = 1.5f, relevelSpreadDeg = 1.5f;
-  uint32_t yawLegs = 0;   // 26.11.: none (log_027 leg 15 is gone); the legs follow the path when the LiDAR match holds
-  bool onYawLeg() const { return active() && ((yawLegs >> _i) & 1u); }
   // 27.11. IMU CURVE legs (bit i = leg i+1; logs 066 / 068: the LiDAR match round the pole is weak, wrong relocations
   // sent the rover into the K corner 2 m early). On these legs the rover does not steer on the LiDAR pose: the
   // target heading = the taught path's direction at the distance driven (LocalPath.h, s = effort * lmkMPerEff,
@@ -167,7 +90,6 @@ public:
   // pathLookM ahead (pure pursuit, also in TURN) and the leg ends at the end of the taught path.
   // Not locked (8 scans without a match or none for 3 s): the leg-by-leg rules above take over
   // (wall / heading target, landmark + end scan). pathMode = false: always the leg-by-leg rules.
-  bool pathMode = true;
   float pathLookM = 1.0f;     // (fixed look-ahead before 06.11.; now the minimum is lookMinM)
   // 06.11. ADAPTIVE LOOK-AHEAD (pure pursuit): Ld = lookTimeS * v (v = forward output, 1 m/s per unit),
   // limited to lookMinM..lookMaxM, + lookScoreM * (1 - match score): a weak LiDAR match looks further
@@ -185,7 +107,6 @@ public:
   float crossTrack() const { return _ey; }
   float xteI() const { return _xteI; }
   float lpStopM = 0.20f;      // path mode: a MAPPED wall in the rover-wide corridor (0.18 m) closer than this = stop
-  bool lineLook = true;       // carrot pathLookM ahead on the STRAIGHT-LINE path (corners of the taught path,
                               // 12 cm Douglas-Peucker); false: carrot on the raw taught path
   bool pathOn() const { return _lpOn; }
   bool pathLocked() const;
@@ -236,9 +157,7 @@ public:
   float lpAnchorSum() const { return _lpAnchorSum; }   // total correction on this leg (deg, for the log / replay)
   float avoidEnterM = 0.70f;  // corridor ahead shorter -> obstacle handling
   float avoidFreeM = 1.20f;
-  bool autoAdvance = true;    // landmark not found -> go on with the next leg by itself (no pause)
   float advanceEffortFrac = 1.3f; // ... after this * taught effort (+2) on the leg
-  float maxEffortFrac = 1.6f; // only with autoAdvance = false: more effort (+4) -> PAUSE
   uint8_t maxBackups = 5;     // stuck: back up and retry this often in one leg, then PAUSE
   float zoneWarnM = 15.0f;
   // rolling heading hold (05.11., Kethan's steerForward - it drove log_025 straight, hold error < 2.3 deg)
@@ -259,7 +178,6 @@ public:
   // arcMax = 0 -> no arcs at all: pivots only (if the field test shows arcs stall this rover)
   enum EndRule : uint8_t { RULE_OLD = 0, RULE_COMBINED = 1 };
   uint8_t endRule = RULE_COMBINED;  // how a leg ends (see LIDAR LOCALISATION above)
-  bool staticFilter = true;         // obstacle handling only for NEW things ahead
   float lastResortFrac = 1.8f;      // RULE_COMBINED: no end found after this * taught effort + 2 -> next leg
   const RouteLocalizer& localizer() const { return _loc; }
 
@@ -466,7 +384,7 @@ private:
 
   volatile uint8_t _state = OFF;
   uint8_t _resumeState = DRIVE;
-  bool _hasRun = false, _overrun = false;
+  bool _hasRun = false;
   uint8_t _forced = 0;                // legs switched without their landmark (status / log)
   uint8_t _i = 0;
   float _speed = 0.2f, _off = 0, _eff = 0, _I = 0;
@@ -623,11 +541,6 @@ private:
   uint32_t _parkMs = 0;              // 27.11.: park reverse running since (0 = not)
   float _parkOdo0 = 0, _parkYaw = 0;
   void _parkReverse(const Sensors& s, float ry, uint32_t now);
-  bool _restartCheck = false;         // 26.11.: this TURN is a restart check (restartLegs), not the route start
-  bool _needEndPaused = false;        // 26.11.: lmkNeedEndLegs: paused once on a doubtful distance end -> next time take it
-  float _lvP[8], _lvR[8];             // 26.11.: pitch / roll samples for the per-leg level
-  uint8_t _lvN = 0;
-  bool _lvDone = true;
   bool _lmkPath = false;              // last step steered on the taught path (HOLD phase / after the end)
   void _lmkBegin();
   bool _lmkDrive(const Sensors& s, float ry, float v, bool endOnly = false);   // 10.12.: endOnly = leg-end checks only

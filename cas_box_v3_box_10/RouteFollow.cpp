@@ -59,7 +59,7 @@ bool RouteFollow::start(const Sensors& s, const WallFollow& wf, uint8_t i, float
   bool aligned = false;
   float ax = 0, ay = 0, ath = 0;
   _alignDeg = 0; _alignSc = 0; _alignSec = 0;
-  if (alignStart && pathMode && _lp.legs() <= kN && i < _lp.legs()) {   // 19.11.: leg 16 has no map
+  if (alignStart && _lp.legs() <= kN && i < _lp.legs()) {   // 19.11.: leg 16 has no map
     for (uint8_t k = 0; k < Sensors::kLidarPoints; k++) _scan[k] = s.lidarCm(k);
     aligned = _lp.alignSearch(_scan, i, alignMaxOffM, ax, ay, ath, _alignSc, _alignSec);
     _alignDeg = ath * RAD_TO_DEG;
@@ -91,7 +91,7 @@ bool RouteFollow::start(const Sensors& s, const WallFollow& wf, uint8_t i, float
     Serial.printf("[route] RouteMap.h has %u legs, kRoute %u - LiDAR end match OFF (old rule). "
                   "Re-run tools/make_segments.py + make_legs.py\n", (unsigned)RouteLocalizer::mapLegs(), (unsigned)kN);
   _loc.beginLeg(i);
-  _lpOn = pathMode && _lp.legs() > 0 && _lp.legs() <= kN;   // LocalPath.h from the same teaching run (19.11.: legs after its last have no map)
+  _lpOn = _lp.legs() > 0 && _lp.legs() <= kN;   // LocalPath.h from the same teaching run (19.11.: legs after its last have no map)
   if (_lpOn && i < _lp.legs()) _lp.begin(i);   // rover at the start of leg i, pointing along it
   if (_lpOn && aligned) _lp.setPose(ax, ay, ath);   // v3: the pose the start align found
   _lpYawPrev = s.yawDeg();
@@ -104,7 +104,7 @@ bool RouteFollow::start(const Sensors& s, const WallFollow& wf, uint8_t i, float
   _speed = speed;
   _hasRun = true;
   _eff = 0; _I = 0; _seen = _lostN = _foundN = _frN = 0; _lowN = 0; _pivoting = false; _yawDesInit = false; _climbN = 0; _climbUntil = 0; _hN = 0; _held = false;   // 10.12.
-  _stuckN = 0; _backups = 0; _refMs = 0; _overrun = false; _forced = 0;
+  _stuckN = 0; _backups = 0; _refMs = 0; _forced = 0;
   _wN = 0; _drift = 0; _pivotEndMs = 0;
   _stopAfter = singleLeg ? i : 255;
   _endInfo[0] = 0;
@@ -112,7 +112,6 @@ bool RouteFollow::start(const Sensors& s, const WallFollow& wf, uint8_t i, float
   // v3: facing off the leg -> first turn on the spot (TURN state, gyro-closed soft pivot), then drive
   _state = (aligned && fabsf(_alignDeg) > turnDoneDeg) ? TURN : DRIVE;
   _startTurn = _state == TURN; _startRounds = 0; _stepTgt = NAN; _settleMs = 0; _netM = 0;
-  _restartCheck = false; _needEndPaused = false; _lvDone = true; _lvN = 0;   // 26.11.
   _parkMs = 0;   // 27.11.
   _stateMs = _lastStep = millis();
   if (_state == TURN) snprintf(_msg, sizeof(_msg), "start: facing %.0f deg off - turning", _alignDeg);
@@ -123,10 +122,6 @@ bool RouteFollow::start(const Sensors& s, const WallFollow& wf, uint8_t i, float
 bool RouteFollow::resume(float speed) {
   if (!canResume()) return false;
   _speed = speed;
-  if (_overrun) {  // paused because the landmark was not found: accept it from now on
-    _eff = fminf(_eff, _cur().gate * _cur().effort);
-    _overrun = false;
-  }
   _state = _resumeState == TURN ? TURN : DRIVE;
   _stuckN = 0; _refMs = 0; _I = 0; _lowN = 0; _pivoting = false; _yawDesInit = false;
   _stateMs = millis();
@@ -156,12 +151,12 @@ void RouteFollow::feedOutput(float l, float r) {
 }
 
 // path heading error (rad, + = left): straight line to the next corner of the taught path at least
-// pathLookM ahead (lineLook), or the pure-pursuit point pathLookM ahead
+// pathLookM ahead
 float RouteFollow::_pathErrRad() const {
   // 06.11.: adaptive look-ahead + crab + cross-track integral (see RouteFollow.h)
   const float sc = _clamp(_lp.score(), 0.0f, 1.0f);
   const float Ld = _clamp(lookTimeS * fabsf(_outV), lookMinM, lookMaxM) + lookScoreM * (1.0f - sc);
-  float e = lineLook ? _lp.headingErrorToWaypoint(Ld) : _lp.headingErrorTo(Ld);
+  float e = _lp.headingErrorToWaypoint(Ld);
   if (_outV > 0.1f) e += (-crabDeg + _xteI) * DEG_TO_RAD;   // only while rolling forward
   const Leg& L = _cur();
   if (L.kind == HOLD) {   // 06.11.: within +-holdTolDeg of the IMU heading ref (route yaw of this step)
@@ -356,9 +351,8 @@ void RouteFollow::_jumpToLeg(const Sensors& s, uint8_t k, float qx, float qy, co
   _eff = 0; _I = 0; _seen = _lostN = _foundN = _frN = 0; _lowN = 0; _pivoting = false; _yawDesInit = false; _hN = 0; _held = false;   // 10.12.
   _backups = 0; _stuckN = 0; _wN = 0; _vetoLogged = false; _climbN = 0; _climbUntil = 0;
   _peInit = false; _noTurnEff = -99; _gapDeviating = false; _gapRefOn = false; _gapLaneOn = false; _gapLastMs = 0;
-  _curveLeg = -1; _curveDriveLeg = -1; _startTurn = false; _restartCheck = false; _parkMs = 0;
+  _curveLeg = -1; _curveDriveLeg = -1; _startTurn = false; _parkMs = 0;
   _lmkBegin();
-  _lvN = 0; _needEndPaused = false; _lvDone = true;
   if (_lpOn && _i < _lp.legs()) {
     float ox, oy, oth; _lp.legOrigin(_i, ox, oy, oth);
     const float dx = qx - ox, dy = qy - oy, c = cosf(-oth), sn = sinf(-oth);
@@ -404,7 +398,7 @@ float RouteFollow::_curveDist() const {
 }
 
 bool RouteFollow::_pathSteer() const {
-  return pathLocked() && (!_lmkOn || _lmkPathNow) && !((yawLegs >> _i) & 1u) && !((imuCurveLegs >> _i) & 1u) && (_cur().kind != HOLD || _lp.score() >= minPathScore);
+  return pathLocked() && (!_lmkOn || _lmkPathNow) && !((imuCurveLegs >> _i) & 1u) && (_cur().kind != HOLD || _lp.score() >= minPathScore);
 }
 
 // 24.11. (log_052, ramp turn: side boards of the taught route stopped the rover as obstacles): true when the localizer
@@ -687,20 +681,11 @@ void RouteFollow::_nextLeg(const Sensors& s, const char* how) {
   _lmkBegin();
   _state = TURN;
   _stateMs = millis();
-  // 26.11.: per-leg level (see relevelLegs) - sampled in steer() while driving this leg
-  _lvN = 0; _needEndPaused = false;
-  _lvDone = !relevelLegs || ((rampLegs >> _i) & 1u) || (_i > 0 && ((rampLegs >> (_i - 1)) & 1u));
-  // 26.11.: restart leg -> the same LiDAR start check as start() (TURN state, _startTurnStep)
-  _restartCheck = false;
   // 27.11.: PARK leg -> the turn to its ref in <= 90 deg steps with forward / reverse curves (_startTurnStep, gyro only:
   // no map -> no LiDAR check), not the inter-leg turn (that gives up after turnTimeoutMs = 12 s, a 180 deg turn needs more)
   if ((parkLegs >> _i) & 1u) {
     _startTurn = true; _startRounds = 0; _stepTgt = NAN; _settleMs = 0; _netM = 0;
     Serial.printf("[route] leg %u: park turn %.0f deg in steps\n", (unsigned)(_i + 1), _wrap(_cur().ref - routeYaw(s)));
-  }
-  if (((restartLegs >> _i) & 1u) && _lpOn && _i < _lp.legs()) {
-    _startTurn = true; _restartCheck = true; _startRounds = 0; _stepTgt = NAN; _settleMs = 0; _netM = 0;
-    Serial.printf("[route] leg %u: restart check (as a fresh start)\n", (unsigned)(_i + 1));
   }
   snprintf(_msg, sizeof(_msg), "leg %u: %s%s", (unsigned)(_i + 1), _cur().name, warn);
 }
@@ -714,24 +699,6 @@ void RouteFollow::_step(const Sensors& s, const WallFollow& wf) {
   if (_state == TURN || _state == DRIVE || _state == AVOID) _gzStep(s, now);   // 04.12.: GPS zone cross-check
   if (_cur().name != L.name) return;                                           // the zone check switched the leg
   if (_gzVerMs) { _l = _r = 0; return; }                                       // 04.12.: stopped for the GPS / LiDAR check
-  // 26.11.: per-leg level - median pitch / roll of the first relevelS of driving, taken only when steady
-  if (!_lvDone && _state == DRIVE) {
-    const uint8_t need = (uint8_t)_clamp(relevelS * 4.0f + 0.5f, 3.0f, 8.0f);   // 4 Hz steps
-    _lvP[_lvN] = s.pitchDeg(); _lvR[_lvN] = s.rollDeg(); _lvN++;
-    if (_lvN >= need) {
-      for (uint8_t x = 1; x < _lvN; x++) for (uint8_t q = x; q > 0 && _lvP[q - 1] > _lvP[q]; q--) { const float t = _lvP[q]; _lvP[q] = _lvP[q - 1]; _lvP[q - 1] = t; }
-      for (uint8_t x = 1; x < _lvN; x++) for (uint8_t q = x; q > 0 && _lvR[q - 1] > _lvR[q]; q--) { const float t = _lvR[q]; _lvR[q] = _lvR[q - 1]; _lvR[q - 1] = t; }
-      const float spread = _lvP[_lvN - 1] - _lvP[0];
-      if (spread <= relevelSpreadDeg) {
-        Serial.printf("[route] leg %u: level pitch %.1f -> %.1f, roll %.1f -> %.1f deg\n", (unsigned)(_i + 1),
-                      _pitch0, _lvP[_lvN / 2], _roll0, _lvR[_lvN / 2]);
-        _pitch0 = _lvP[_lvN / 2]; _roll0 = _lvR[_lvN / 2];
-      } else {
-        Serial.printf("[route] leg %u: level kept (pitch spread %.1f deg)\n", (unsigned)(_i + 1), spread);
-      }
-      _lvDone = true;
-    }
-  }
   // ---- local path localisation: every step, in every state (turns and obstacles included)
   if (_lpOn && _i < _lp.legs()) {   // 19.11.: not on legs past the map (leg 16: its end would read "path end" at once)
     // v4: during a detour the rover is off the taught path on purpose - the scan match still works there (sim:
@@ -755,11 +722,10 @@ void RouteFollow::_step(const Sensors& s, const WallFollow& wf) {
     // 06.11. (replay of log_026): "path end" alone ended legs far too early - legs whose taught path is
     // only ~1 m (corners turned almost on the spot: legs 1, 3, 7, 11) ended at 2-25 % of their taught
     // distance, so the rover skipped the corner at building C. Now the path end counts only after
-    // pathEndMinFrac of the taught effort, and never on yaw-only legs (LiDAR position unreliable there).
-    const bool yawLeg = (yawLegs >> _i) & 1u;
+    // pathEndMinFrac of the taught effort.
     // 10.12. (log_101: stuck in the drain, match score 0.00-0.16 for 10 s, the localiser ran on to the path end on the
     // wheel command -> leg 3 started while still in leg 2): a path end counts only with a good match RIGHT NOW
-    if (_lp.atEnd() && _lp.score() >= minPathScore && !yawLeg && !((imuCurveLegs >> _i) & 1u) && !_lmkOn && _eff >= pathEndMinFrac * L.effort && (_state == DRIVE || _state == TURN)) {
+    if (_lp.atEnd() && _lp.score() >= minPathScore && !((imuCurveLegs >> _i) & 1u) && !_lmkOn && _eff >= pathEndMinFrac * L.effort && (_state == DRIVE || _state == TURN)) {
       _nextLeg(s, "path end"); return;
     }
   }
@@ -1076,19 +1042,19 @@ void RouteFollow::_step(const Sensors& s, const WallFollow& wf) {
           Serial.printf("[route] leg %u: effort %.1f/%.1f but the localizer says %.1f of %.1f m - not the end yet\n",
                         (unsigned)(_i + 1), _eff, L.effort, _lp.s(), _lp.sEnd());
         }
-        if (autoAdvance && _eff > 2.5f * L.effort + 3.0f) { _forced++; _nextLeg(s, "path: effort last resort"); }
+        if (_eff > 2.5f * L.effort + 3.0f) { _forced++; _nextLeg(s, "path: effort last resort"); }
         return;
       }
       if (_pathSteer()) {   // path mode: the leg ends at the end of the taught path (see the top of _step)
                             // (yaw-only legs fall through: taught distance + LiDAR end-scan match below)
-        if (autoAdvance && _eff > 2.5f * L.effort + 3.0f) { _forced++; _nextLeg(s, "path: effort last resort"); }
+        if (_eff > 2.5f * L.effort + 3.0f) { _forced++; _nextLeg(s, "path: effort last resort"); }
         return;
       }
       if (endRule == RULE_COMBINED && _loc.hasMap()) {
         if (L.end == END_EFFORT) end = _eff >= kEffortEnd * L.effort;     // no GPS zone
         const bool byLandmark = end && _loc.looksLikeEnd();
         if (byLandmark || _loc.dip()) { _nextLeg(s, byLandmark ? "landmark + scan" : "scan dip"); return; }
-        if (autoAdvance && _eff > lastResortFrac * L.effort + 2.0f) {   // last resort: end scan never matched
+        if (_eff > lastResortFrac * L.effort + 2.0f) {   // last resort: end scan never matched
           _forced++;
           Serial.printf("[route] leg %u: end scan not matched after %.1f/%.1f effort -> next leg\n",
                         (unsigned)(_i + 1), _eff, L.effort);
@@ -1099,12 +1065,6 @@ void RouteFollow::_step(const Sensors& s, const WallFollow& wf) {
             strlcpy(_msg, m, sizeof(_msg));
           }
           return;
-        }
-        if (!autoAdvance && _eff > maxEffortFrac * L.effort + 4.0f) {
-          _overrun = true;
-          char why[48];
-          snprintf(why, sizeof(why), "leg %u: end not found - check, Resume", (unsigned)(_i + 1));
-          pause(why);
         }
         return;
       }
@@ -1119,7 +1079,7 @@ void RouteFollow::_step(const Sensors& s, const WallFollow& wf) {
       if (end) { _nextLeg(s, "landmark (old rule)"); return; }
       // wall leg whose wall is still there: the corner has not come yet - keep following it longer
       const float lim = (L.end == END_LOST && _lostN < 8 ? 2.5f : advanceEffortFrac) * L.effort + 2.0f;  // wall seen in the last 2 s
-      if (autoAdvance && _eff > lim) {
+      if (_eff > lim) {
         // landmark not found, but the leg is driven: switch to the next leg automatically
         _forced++;
         Serial.printf("[route] leg %u: no landmark after %.1f/%.1f effort -> next leg\n", (unsigned)(_i + 1), _eff, L.effort);
@@ -1130,12 +1090,6 @@ void RouteFollow::_step(const Sensors& s, const WallFollow& wf) {
           strlcpy(_msg, m, sizeof(_msg));
         }
         return;
-      }
-      if (!autoAdvance && _eff > maxEffortFrac * L.effort + 4.0f) {
-        _overrun = true;
-        char why[48];
-        snprintf(why, sizeof(why), "leg %u: end not found - check, Resume", (unsigned)(_i + 1));
-        pause(why);
       }
       return;
     }
@@ -1169,7 +1123,7 @@ void RouteFollow::_lmkBegin() {
 bool RouteFollow::_lmkDrive(const Sensors& s, float ry, float v, bool endOnly) {
   const Leg& L = _cur();
   // where on the leg: the locked localizer (scaled to the table's metres) beats effort (log_031: effort 40 % ahead)
-  const bool lpOk = _lpOn && pathLocked() && _lp.leg() == _i && _lp.sEnd() > 0.5f && !((lmkOdoLegs >> _i) & 1u);   // 19.11.
+  const bool lpOk = _lpOn && pathLocked() && _lp.leg() == _i && _lp.sEnd() > 0.5f;
   const float sM = (lpOk && _lmkLen > 0) ? _lp.s() * _lmkLen / _lp.sEnd() : legMetres();
   const bool tilted = fabsf(s.pitchDeg() - _pitch0) > lmkTiltDeg;
   // 12.11. (log_033, M51-M57): the pitch gate held EVERY phase on the ramp -> no left-wall steering, the rover went
@@ -1179,28 +1133,12 @@ bool RouteFollow::_lmkDrive(const Sensors& s, float ry, float v, bool endOnly) {
   _lmkWhy = o.why;
   // the locked localizer at the end of the taught path ends a landmark leg too (like the path legs)
   if (!o.done && lpOk && _lp.atEnd() && _lp.score() >= minPathScore && _eff >= pathEndMinFrac * L.effort) { o.done = true; o.why = "path end"; }   // 10.12.: good match now (log_101)
-  // 26.11. (log_055 11:45): leg 9 starts at the pole, the taught path M60-M61 is only 3.5 m, the table runs to 8-10 m:
-  // the localizer passed the taught leg end at 731 s, the leg went on 20 s (~6 m) on odometry into the open area.
-  // lmkNeedEndLegs: the locked localizer at the path end ends the leg (after >= 2 m, against a jump at the start)
-  const bool lpNeedEnd = ((lmkNeedEndLegs >> _i) & 1u) && _lpOn && pathLocked() && _lp.leg() == _i && _lp.sEnd() > 0.5f;
-  if (!o.done && lpNeedEnd && _lp.score() >= minPathScore && _lp.atEnd() && legMetres() >= 2.0f) { o.done = true; o.why = "path end (locked)"; }
   // heading anchor (removes gyro drift): at most 0.5 deg per scan, like the wall legs
   if (o.dOff != 0) _off = _wrap(_off + _clamp(o.dOff, -0.5f, 0.5f));
   if (o.done) {
     // a distance end only counts when the locked localizer agrees (same rule as the path legs); a STOP wall
     // ("end wall reached") is physically there and always ends the leg
-    const bool distEnd = strcmp(o.why, "end wall reached") != 0 && strcmp(o.why, "entrance + stop distance") != 0;
-    // 26.11.: lmkNeedEndLegs - a distance end alone is not enough: the locked localizer must agree, else PAUSE once
-    if (distEnd && ((lmkNeedEndLegs >> _i) & 1u) && !_needEndPaused) {
-      const bool lpAgree = _lpOn && pathLocked() && _lp.leg() == _i && _lp.score() >= minPathScore &&
-                           _lp.s() >= lpEndAgreeFrac * _lp.sEnd() - 0.5f && _lp.s() <= _lp.sEnd() + 1.0f;   // not far past it
-      if (!lpAgree) {
-        _needEndPaused = true;
-        char m[56]; snprintf(m, sizeof(m), "leg %u: end wall not found - check, Resume", (unsigned)(_i + 1));
-        pause(m);
-        return true;
-      }
-    }
+    const bool distEnd = strcmp(o.why, "end wall reached") != 0;
     if (!(distEnd && lpOk && _lp.s() < lpEndAgreeFrac * _lp.sEnd() - 0.5f)) { _nextLeg(s, o.why); return true; }
     o.hold = true; o.why = "table end, localizer: not yet"; _lmkWhy = o.why;
   }
@@ -1208,10 +1146,8 @@ bool RouteFollow::_lmkDrive(const Sensors& s, float ry, float v, bool endOnly) {
   if (_eff > 2.5f * L.effort + 3.0f) { _forced++; _nextLeg(s, "landmark leg: last resort"); return true; }
   if (endOnly) return false;   // 10.12.: the taught path steers this scan - only the leg ends above were checked
   // HOLD phase (no landmark planned): the taught path when the localizer is locked and matches well, else the course
-  // 26.11.: lmkPathLegs - the taught path also steers an odometry-only leg whenever no line steers this scan
-  const bool lpSteer = _lpOn && pathLocked() && _lp.leg() == _i && _lp.sEnd() > 0.5f;
   const bool noLine = o.hold || strstr(o.why, "hold") != nullptr;
-  _lmkPath = ((o.hold && lpOk) || (((lmkPathLegs >> _i) & 1u) && noLine && lpSteer)) && _lp.score() >= minPathScore;
+  _lmkPath = o.hold && lpOk && _lp.score() >= minPathScore;
   if (_lmkPath) {
     const float pe = _pathErrRad() * RAD_TO_DEG;
     if (!_peInit) { _peF = pe; _peInit = true; }
@@ -1355,7 +1291,6 @@ void RouteFollow::_startTurnStep(const Sensors& s, float ry, uint32_t now) {
   if (fabsf(e) >= startDoneDeg || _pivoting) {
     if (now - _stateMs > startTurnTimeoutMs) {
       _startTurn = false;
-      if (_restartCheck) { _restartCheck = false; _state = DRIVE; _stateMs = now; return; }   // 26.11.: mid-route: drive on
       pause("start: cannot turn - turn by hand, Resume");
       return;
     }
@@ -1384,13 +1319,10 @@ void RouteFollow::_startTurnStep(const Sensors& s, float ry, uint32_t now) {
   Serial.printf("[route] start check %u: %s, %.0f deg off the leg, score %.2f (2nd %.2f)\n", (unsigned)_startRounds,
                 ok ? "OK" : "not sure (gyro kept)", rest, sc, sec);
   _alignSc = sc; _alignSec = sec; _alignDeg = rest;
-  // 26.11.: a mid-route restart check never turns on a doubtful result (gyro kept, drive on)
-  if (_restartCheck && !ok) { _startTurn = false; _restartCheck = false; _state = DRIVE; _stateMs = now;
-    snprintf(_msg, sizeof(_msg), "leg %u: %s (check not sure)", (unsigned)(_i + 1), L.name); return; }
   // up to startDoneDeg off: drive - the rolling heading hold (curve, inner wheel >= 50 %) takes the rest; a 0.35 pivot
   // coasts ~10-14 deg and cannot make a small correction without overshooting (sim: endless re-checks)
   if (fabsf(rest) > startDoneDeg && _startRounds < startMaxRounds) { _stepTgt = NAN; _stateMs = now; return; }
-  _startTurn = false; _restartCheck = false;
+  _startTurn = false;
   _state = DRIVE; _stateMs = now;
   snprintf(_msg, sizeof(_msg), "leg %u: %s", (unsigned)(_i + 1), L.name);
 }
@@ -1501,7 +1433,7 @@ bool RouteFollow::_obsDetect(const Sensors& s, const Leg& L, uint32_t now, float
   const float lid = c < 2.49f ? c * 100.0f - lidarNoseCm : 999.0f;
   const int u = s.usCm(0);
   const float us = (u > 2 && u < Sensors::kUsMaxCm) ? (float)u : 999.0f;
-  if (!((rampLegs >> _i) & 1u) && staticFilter && pathLocked() && lid < 900.0f && lid <= us + 25.0f &&
+  if (!((rampLegs >> _i) & 1u) && pathLocked() && lid < 900.0f && lid <= us + 25.0f &&
       _lp.newPointsAhead(_scan, obsHalfWM, (lid + lidarNoseCm) / 100.0f + 0.20f) < 2) {
     if (_corridor(s, 0, 0.18f, 1.5f) >= lpStopM) { _lowN = 0; return false; }
     agree = true; f = 0;                                           // even a mapped wall that close: go round
@@ -1674,7 +1606,7 @@ void RouteFollow::_gapSteer(float& e, float& v) {
   if (_gapFree(want, half1, gapLookM) < need) {                    // the way on is not free with the 35 cm gap
     // the thing ahead is part of the TAUGHT map (path locked, nothing new): the teaching run drove there - no bend
     const float fNear = _gapFree(want, half2, gapLookM);
-    const bool mapped = staticFilter && pathLocked() && fabsf(want) < 20.0f && !_gapLaneOn &&
+    const bool mapped = pathLocked() && fabsf(want) < 20.0f && !_gapLaneOn &&
                         _lp.newPointsAhead(_scan, half1, fminf(fNear + 0.3f, gapLookM)) == 0;   // far away a box is 1-2 LiDAR points
     if (!mapped) {
       float c;
