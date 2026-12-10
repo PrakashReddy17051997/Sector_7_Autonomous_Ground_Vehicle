@@ -176,13 +176,19 @@ float LocalLocalizer::crossTrack() const {
 }
 
 float LocalLocalizer::shiftAt(float sM) const {
-  if (_leg >= kShiftLegs || _shOff[_leg] == 0) return 0;
+  if (_leg >= kShiftLegs) return 0;
   if (SnowMode::pathLeg() && _leg < sizeof(LocalPathSnow::kPath) / sizeof(LocalPathSnow::kPath[0]) && LocalPathSnow::kPath[_leg])
     return 0;                                      // snow drive path: its own line, no shift
-  const float a = _shS0[_leg], b = _shS1[_leg];
-  if (sM <= a) return 0;
-  if (sM >= b || b <= a) return _shOff[_leg];
-  return _shOff[_leg] * (sM - a) / (b - a);
+  float sum = 0;
+  for (uint8_t k = 0; k < 2; k++) {
+    const float* w = _sh[_leg][k];
+    if (w[4] == 0 || sM <= w[0] || sM >= w[3]) continue;
+    float f = 1.0f;
+    if (sM < w[1]) f = (w[1] > w[0]) ? (sM - w[0]) / (w[1] - w[0]) : 1.0f;
+    else if (sM > w[2]) f = (w[3] > w[2]) ? (w[3] - sM) / (w[3] - w[2]) : 0.0f;
+    sum += w[4] * f;
+  }
+  return sum;
 }
 
 float LocalLocalizer::headingErrorToWaypoint(float lookM) const {

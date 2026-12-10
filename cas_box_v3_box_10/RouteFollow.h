@@ -130,20 +130,20 @@ public:
   float kickMax = 0.25f, kickStep = 0.025f, kickFrontM = 0.60f;   // 0.60: log_097 227-243 s fired 0.45-0.8 m before a wall
   int kickUsCm = 25;
   bool held() const { return _held; }
-  // 10.12. (log_103) RAMP 2 SIGN BOARD (end of leg 2): the flat sign board on the RIGHT at the bottom of ramp 2, ~1.5 m
-  // right of the taught path. In log_103 the rover came down ramp 2 ~2.2 m left of it (map match lost), got off the ramp
-  // and stuck. Now: (1) the taught path is shifted r2ShiftM to the right (setPathShift in the .ino, from the wall ahead
-  // at 10.5 m to 7 m = before the ramp starts); (2) without a map match the same shift is dead-reckoned: while the wall
-  // ahead is r2StartM .. r2FullM away, the heading is bent r2DrDeg right until r2ShiftM sideways is driven; (3) once the
-  // board is in view (wall ahead r2BoardFromM .. r2BoardToM) the rover steers to keep its right side r2GapM from it
-  // (gain r2GainDegPerM, at most r2MaxDeg). r2Leg = 255: off. Wall ahead = median of the 5 front LiDAR beams, 3 scans.
-  uint8_t r2Leg = 1;                                   // leg index (1 = leg 2)
-  float r2StartM = 10.5f, r2FullM = 7.0f, r2ShiftM = 0.90f, r2DrDeg = 17.0f, r2MinEffFrac = 0.6f;
-  float r2BoardFromM = 6.5f, r2BoardToM = 2.0f, r2GapM = 0.40f, r2GainDegPerM = 40.0f, r2MaxDeg = 25.0f;
+  // 10.12. (logs 103 / 104) RAMP 2 SIGN BOARD (end of leg 2): the flat sign board on the RIGHT at the bottom of ramp 2,
+  // ~1.5 m right of the taught path. (1) The taught path is shifted 0.9 m right before the ramp (setPathShift in the
+  // .ino) - only works with a map match. (2) Board in view and the wall ahead still r2BoardFromM .. r2BoardToM away:
+  // steer to keep the right side r2GapM from it, gain r2GainDegPerM, at most r2MaxDeg (gentle - the rover must reach
+  // the wall square). (3) Safety end: wall ahead <= r2EndM -> leg 2 ends (log_104: the rover came 20 deg skewed, the
+  // STOP line was never accepted, it hit the wall). log_104: the blind dead-reckoned shift without a map match is
+  // REMOVED (it turned the rover right with nothing to check against). Wall ahead = 5 front beams, median of 3 scans.
+  uint8_t r2Leg = 1;                                   // leg index (1 = leg 2), 255 = off
+  float r2MinEffFrac = 0.6f, r2EndM = 2.8f;
+  float r2BoardFromM = 6.5f, r2BoardToM = 4.0f, r2GapM = 0.40f, r2GainDegPerM = 25.0f, r2MaxDeg = 12.0f;
   float r2BoardD() const { return _r2D; }              // last board distance (LiDAR centre, m), 0 = not seen
   float r2Err() const { return _r2Err; }               // heading bend of this step (deg, - = right)
-  // 10.12.: lateral shift of the taught path on one leg (LocalLocalizer::setShift; leg = index, + = right)
-  void setPathShift(uint8_t leg, float s0, float sFull, float offRightM) { _lp.setShift(leg, s0, sFull, offRightM); }
+  // 10.12.: lateral shift of the taught path on one leg (LocalLocalizer::setShift; leg = index, slot 0/1, + = right)
+  void setPathShift(uint8_t leg, uint8_t slot, float s0, float s1, float s2, float s3, float offRightM) { _lp.setShift(leg, slot, s0, s1, s2, s3, offRightM); }
   float lookAheadM = 1.5f;    // wall legs: aim at the set distance this far ahead
   float maxApproachDeg = 15.0f;
   float wallTolDeg = 20.0f;   // a wall line counts only if it runs within this of the leg direction
@@ -400,12 +400,12 @@ private:
   uint8_t _resumeState = DRIVE;
   bool _hasRun = false;
   // 10.12. ramp 2 sign board (see r2Leg)
-  float _r2Err = 0, _r2Lat = 0, _r2D = 0, _r2M0 = -1, _r2Flast = 0;
-  float _r2F[3] = {0, 0, 0}; uint8_t _r2Fn = 0, _r2Hits = 0; bool _r2Said = false, _r2BoardSaid = false;
-  void _r2Reset() { _r2Err = 0; _r2Flast = 0; _r2Lat = 0; _r2D = 0; _r2M0 = -1; _r2Fn = 0; _r2Hits = 0; _r2Said = _r2BoardSaid = false; }
+  float _r2Err = 0, _r2D = 0, _r2Flast = 0, _r2Fh[8] = {0};
+  float _r2F[3] = {0, 0, 0}; uint8_t _r2Fn = 0, _r2Hits = 0, _r2Fhn = 0, _r2Fi = 0, _r2Wall = 0; bool _r2BoardSaid = false;
+  void _r2Reset() { _r2Err = 0; _r2Flast = 0; _r2D = 0; _r2Fn = 0; _r2Hits = 0; _r2Fhn = 0; _r2Fi = 0; _r2Wall = 0; _r2BoardSaid = false; }
   float _r2Front(const Sensors& s);
   bool _r2Board(const Sensors& s, float& d) const;
-  void _r2Step(const Sensors& s);
+  bool _r2Step(const Sensors& s);   // true = leg 2 ended (safety end at the wall)
   uint8_t _forced = 0;                // legs switched without their landmark (status / log)
   uint8_t _i = 0;
   float _speed = 0.2f, _off = 0, _eff = 0, _I = 0;

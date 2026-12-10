@@ -940,7 +940,7 @@ void RouteFollow::_step(const Sensors& s, const WallFollow& wf) {
         _r2Err = 0;                                                  // 10.12.: _r2Step sets it (ramp 2 sign board)
         if (!ramp && _obsDetect(s, L, now, vCap)) return;
       }
-      _r2Step(s);                                                    // 10.12.: ramp 2 sign board (leg 2 only)
+      if (_r2Step(s)) return;                                        // 10.12.: ramp 2 sign board + safety end (leg 2 only)
       const float v = fminf(_speed, vCap);     // v5: slower only close to an obstacle (else no slowing down: wheel differences stall it)
       // 05.12.: lmkPathOverLegs - the taught path steers while the match is good (hysteresis), else the landmark steering
       if (_lmkOn && ((lmkPathOverLegs >> _i) & 1u)) {
@@ -1779,17 +1779,34 @@ bool RouteFollow::_r2Board(const Sensors& s, float& d) const {
   return best > 0;
 }
 
-void RouteFollow::_r2Step(const Sensors& s) {
+bool RouteFollow::_r2Step(const Sensors& s) {
   _r2Err = 0;
-  if (_i != r2Leg) return;
+  if (_i != r2Leg) return false;
   const float F = _r2Front(s);
-  const float m = legMetres();
-  const float dm = (_r2M0 < 0) ? 0 : fmaxf(m - _r2M0, 0.0f);
-  _r2M0 = m;
-  if (F <= 0 || effortFrac() < r2MinEffFrac) return;
-  const bool locked = pathLocked() && _lp.leg() == _i;
-  if (locked) _r2Lat = fmaxf(_r2Lat, _lp.shiftAt(_lp.s()) - _lp.crossTrack());   // how far right of the taught path now
-  // (3) board beside / ahead-right: keep the right side r2GapM from it
+  if (F <= 0 || effortFrac() < r2MinEffFrac) return false;
+  // safety end: the wall ahead is close, whatever the STOP line check says. A real wall: approached smoothly (the last 2 s
+  // never more than 1.2 m farther - the tilted LiDAR hitting the ramp 2 surface jumps 6 -> 1.5 m) and a straight line
+  // >= 1.5 m ahead (+-35 deg skew allowed) within 3 m. Offline on logs 085-104: fires only at the end wall (and at
+  // ramp 1 in 101 / 102, which the effort gate excludes); log_104: at 2.76 m, 8 s before the crash.
+  _r2Fh[_r2Fi] = F; _r2Fi = (uint8_t)((_r2Fi + 1) & 7); if (_r2Fhn < 8) _r2Fhn++;
+  float mx = 0;
+  for (uint8_t k = 0; k < 8 && k < _r2Fhn; k++) mx = fmaxf(mx, _r2Fh[k]);
+  bool wall = false;
+  if (F > 0.3f && F <= r2EndM && mx <= F + 1.2f) {
+    uint16_t sc[Sensors::kLidarPoints];
+    for (uint8_t k = 0; k < Sensors::kLidarPoints; k++) sc[k] = s.lidarCm(k);
+    LineFeat::Cfg c; c.centerDeg = 0; c.halfDeg = 40; c.footExp = 0; c.footTol = 35; c.rMin = 0.3f; c.rMax = 5.0f;
+    c.minLen = 1.5f; c.minPts = 6;
+    const LineFeat::Line Lw = LineFeat::extract(sc, c);
+    wall = Lw.ok && Lw.d <= 3.0f;
+  }
+  _r2Wall = (uint8_t)(((_r2Wall << 1) | (wall ? 1 : 0)) & 7);
+  if (((_r2Wall & 1) + ((_r2Wall >> 1) & 1) + ((_r2Wall >> 2) & 1)) >= 2) {
+    Serial.printf("[route] leg %u: wall ahead %.2f m <= %.2f m - leg ends (safety end)\n", (unsigned)(_i + 1), F, r2EndM);
+    _nextLeg(s, "wall ahead (safety end)");
+    return true;
+  }
+  // board in view (not too close to the wall): keep the right side r2GapM from it
   float d = 0;
   const bool seen = F <= r2BoardFromM && F >= r2BoardToM && _r2Board(s, d);
   _r2Hits = (uint8_t)(((_r2Hits << 1) | (seen ? 1 : 0)) & 7);
@@ -1799,12 +1816,6 @@ void RouteFollow::_r2Step(const Sensors& s) {
     _r2Err = _clamp(-r2GainDegPerM * (_r2D - want), -r2MaxDeg, r2MaxDeg);   // - = right (board too far)
     if (!_r2BoardSaid) { _r2BoardSaid = true; Serial.printf("[route] ramp 2: sign board %.2f m right, keeping %.2f m\n", _r2D, want); }
     snprintf(_msg, sizeof(_msg), "leg 2: sign board %.2f m (keep %.2f)", _r2D, want);
-    return;
   }
-  // (2) no map match: dead-reckon the shift before the ramp
-  if (!locked && F <= r2StartM && F >= r2BoardToM && _r2Lat < r2ShiftM) {
-    _r2Err = -r2DrDeg;
-    _r2Lat += dm * sinf(r2DrDeg * DEG_TO_RAD);
-    if (!_r2Said) { _r2Said = true; Serial.printf("[route] ramp 2: no map match - moving %.2f m right before the ramp (wall %.1f m)\n", r2ShiftM, F); }
-  }
+  return false;
 }

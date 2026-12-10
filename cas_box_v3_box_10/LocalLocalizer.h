@@ -89,12 +89,12 @@ public:
   float headingErrorToWaypoint(float minAheadM) const;
   // signed distance (m) from the straight-line piece the rover is on, + = left of the path (06.11.)
   float crossTrack() const;
-  // 10.12. (log_103): LATERAL SHIFT of the taught path on one leg - the rover follows a line offRightM to the right of
-  // the taught path from sFull on (eased in linearly from s0, m along the taught path). headingErrorToWaypoint and
-  // crossTrack use the shifted line; leg end / progress / the map stay the taught ones. Not on a snow drive path leg
-  // (that is its own line). off 0 = no shift.
-  void setShift(uint8_t leg, float s0, float sFull, float offRightM) {
-    if (leg < kShiftLegs) { _shS0[leg] = s0; _shS1[leg] = sFull; _shOff[leg] = offRightM; }
+  // 10.12. (logs 103 / 104): LATERAL SHIFT of the taught path - the rover follows a line offRightM to the right of the
+  // taught path: eased in over s0..s1, held to s2, eased out over s2..s3 (m along the taught path; s2 = s3 = 999: held
+  // to the leg end). Two windows per leg (slot 0 / 1), they add. headingErrorToWaypoint and crossTrack use the shifted
+  // line; leg end / progress / the map stay the taught ones. Not on a snow drive path leg (that is its own line).
+  void setShift(uint8_t leg, uint8_t slot, float s0, float s1, float s2, float s3, float offRightM) {
+    if (leg < kShiftLegs && slot < 2) { float* w = _sh[leg][slot]; w[0] = s0; w[1] = s1; w[2] = s2; w[3] = s3; w[4] = offRightM; }
   }
   float shiftAt(float sM) const;   // shift (m, + = right) of the current leg at sM along its taught path
   void waypoint(float minAheadM, float& lx, float& ly) const;          // that waypoint (leg frame, m)
@@ -127,7 +127,7 @@ private:
   float _x = 0, _y = 0, _th = 0, _off = 0, _score = 0;
   uint16_t _pi = 0;
   static const uint8_t kShiftLegs = 8;
-  float _shS0[kShiftLegs] = {0}, _shS1[kShiftLegs] = {0}, _shOff[kShiftLegs] = {0};
+  float _sh[kShiftLegs][2][5] = {};   // per leg, per window: s0, s1, s2, s3, off
   bool _ok = false, _first = true, _atEnd = false;
   uint8_t _lost = 0;
   uint8_t _relocWait = 0;       // 25.11.: scans until the next lost-search may run (see _relocate)
