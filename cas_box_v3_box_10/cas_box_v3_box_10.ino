@@ -109,8 +109,6 @@ const bool USE_SAFETY_GUARD = true;       // false = drive commands go to the ro
 // ---- v3 switches (each can be turned off on its own for the step-by-step field test) -------------
 const bool START_ALIGN = true;            // false = old start (rover parallel to the wall)
 const uint8_t OPEN_SEA_LEG = 2;           // route leg driven on landmarks (kOpenSea), 0 = off
-const uint8_t BLOCK_I_LEG = 0;            // last leg to Block I (kBlockI), 0 = off (not taught yet)
-const bool LMK_LEGS_6_15 = false;         // 26.11.: OFF - legs 5-11 are the log_056 taught path now (kLmkLegs were for log_027 legs 6-15)
 const bool MISSION_QUIET = false;         // START value of the page switch "Phone OFF during the mission" (11.11.:
                                           // off = tests with feedback; switch it on on the page for the demo)
 // 11.11.: rover 7 needs 0.5 to pivot - the pad turn keys and the Left/Right 90 buttons pivot at this,
@@ -345,13 +343,6 @@ void setup() {
   mission.route.lidarSideCm = LIDAR_SIDE_CM;
   mission.route.lidarRearCm = LIDAR_REAR_CM;
   if (OPEN_SEA_LEG) mission.route.setLandmarkLeg(OPEN_SEA_LEG - 1, kOpenSea, LMK_COUNT(kOpenSea));
-  if (BLOCK_I_LEG) mission.route.setLandmarkLeg(BLOCK_I_LEG - 1, kBlockI, LMK_COUNT(kBlockI));
-  // 11.11. (log_032): legs 6-15 (ramp M51-M57 and the open area M57-M72) on landmark lines, tables from log_027
-  if (LMK_LEGS_6_15)
-    for (const LmkLegReg& g : kLmkLegs)
-      // 19.11. (logs 037-042): ALL legs registered again - leg 8 keeps the left wall at 1.2 m, leg 9 holds the IMU
-      // heading (LandmarkRoute.h); the localizer can no longer end them early (13.11.-18.11.: on the taught path)
-        mission.route.setLandmarkLeg(g.leg - 1, g.ph, g.n, g.lenM);
   mission.needHeartbeat = !MISSION_QUIET;   // phone off -> the mission must run without the page heartbeat
   radio.quietOnMission = MISSION_QUIET;
   radio.onChange = [](bool q) { mission.needHeartbeat = !q; };

@@ -16,24 +16,14 @@
 //            The line counts only if it runs parallel to the course (+-paraDeg) and dMin <= d <= dMax.
 //   EDGE     like SIDE, but dRef = the distance FIRST SEEN in this phase (walkway edge, grass edge,
 //            benches - you do not know the exact taught distance, you just keep it).
-//   CORRIDOR like EDGE on the facade side, and the phase ends early when the OTHER side also has a
-//            line closer than b and the width (d + d_other) is within [a, a2]  (railing corridor).
-//   ENTRANCE like EDGE; the facade "steps back" (d jumps up by >= a) or the glass lets the beams
-//            through (no-return share in the facade sector >= b), 2 of 3 scans -> stop c metres later.
 //   STOP     line AHEAD, perpendicular: steer square to it, leg ends when d <= dRef.
 //            Crowd rule (v10): the line must be >= minLen long (a person is ~0.5 m, a group of 5 in a
 //            row is not straight to 12 cm), seen in 3 of the last 5 scans, and fixed in space:
 //            d + s stays within 0.4 m (people walking towards the rover fail this).
 //   HOLD     no landmark: hold the course (route yaw = gyro + offset); RouteFollow uses the taught path here
 //            when its localizer is locked (Out::hold).
-//   POLE     (19.11., M59 after ramp 3) a THIN, free-standing object (pole) to pass at dRef on the footExp side
-//            (+90 = keep it on the LEFT): course = ref + lineOff; while the pole is ahead, turn = kp * (y - dRef)
-//            (y = its sideways distance, + = left; a pole on the wrong side is crossed over), limited to +-satDeg.
-//            Pole = a cluster of scan points no wider than a (m), nothing within b (m) behind it, |y| <= dMax,
-//            0.2-3 m ahead. The phase (= the leg, if it is the last) ENDS when the pole, seen in >= 2 scans, is
-//            c metres or less ahead (0 = beside the LiDAR). Not seen before sTo -> ends on distance as usual.
-//   CENTER   (11.11.) both side lines: stay in the middle, e = (dL - dR) / 2 (+ = too far right of the middle...
-//            see .cpp); only the left line: keep it at dRef; only the right line: keep it at a (taught right distance).
+// (10.12.: the CORRIDOR, ENTRANCE, CENTER and POLE types of the old legs 6-15 / Block I tables are removed; their
+//  numbers stay reserved in Type so the table rows keep their meaning.)
 // No valid line in a phase -> HOLD for that scan (the gyro bridges gaps of a few seconds).
 // A phase ends at s >= sTo (or its event); after the last phase the leg ends ("distance end").
 //
@@ -51,7 +41,7 @@ struct LmkPhase {
   uint8_t type;        // LandmarkLeg::Type
   float footExp;       // where the line is on course: +90 left, -90 right, 0 ahead, 180 behind
   float sFrom, sTo;    // phase window, m along the leg (sFrom = before it the line is not searched)
-  float dRef;          // SIDE: set distance; STOP: stop distance; (EDGE/CORRIDOR/ENTRANCE: 0 = latch)
+  float dRef;          // SIDE: set distance; STOP: stop distance; (EDGE: 0 = latch)
   float dMin, dMax;    // accepted line distance
   float kp, ki, kd;    // deg per m, deg per (m*s), deg per (m/s)
   float satDeg;        // turn limit
@@ -66,7 +56,7 @@ struct LmkPhase {
 
 class LandmarkLeg {
 public:
-  enum Type : uint8_t { HOLD = 0, ANCHOR = 1, SIDE = 2, EDGE = 3, CORRIDOR = 4, ENTRANCE = 5, STOP = 6, CENTER = 7, POLE = 8 };
+  enum Type : uint8_t { HOLD = 0, ANCHOR = 1, SIDE = 2, EDGE = 3, STOP = 6 };   // 4, 5, 7, 8 = removed types (10.12.)
   struct Out {
     float yawDes = 0;    // route yaw to steer to
     float dOff = 0;      // heading anchor correction for RouteFollow::_off (deg)
@@ -81,14 +71,13 @@ public:
   // a few degrees -> 10 + 7 + drift > paraDeg. Side lines get this much more tolerance; once one is used, its
   // heading anchor (anchorGain) pulls the route yaw onto it and the error shrinks. Walls ahead / behind: unchanged.
   float sideParaExtraDeg = 0;
-  void begin(const LmkPhase* ph, uint8_t n) { _ph = ph; _n = n; _p = 0; _resetPhase(); _done = false; _sStop = -1; }
+  void begin(const LmkPhase* ph, uint8_t n) { _ph = ph; _n = n; _p = 0; _resetPhase(); _done = false; }
   bool active() const { return _ph && _n; }
   uint8_t phase() const { return _p; }
   uint8_t phases() const { return _n; }
   float lastD() const { return _lastD; }
   float lastE() const { return _lastE; }
   float turnDeg() const { return _turn; }
-  float sStop() const { return _sStop; }
   const char* typeName() const;
 
   // one LiDAR snapshot (4 Hz): scan (cm), route yaw now, leg course ref, distance s (m), dt (s),
@@ -101,17 +90,16 @@ public:
 private:
   static float _clamp(float v, float lo, float hi) { return v < lo ? lo : (v > hi ? hi : v); }
   float holdS = 2.0f;  // keep the last line-based steering offset this long through gaps
-  void _resetPhase() { _holdOff = 0; _holdT = 99; _I = 0; _dPrev = -1; _deF = 0; _latch = -1; _hit = 0; _hitN = 0; _evt = 0; _evtN = 0; _wN = 0; _dropBase = -1; }
+  void _resetPhase() { _holdOff = 0; _holdT = 99; _I = 0; _dPrev = -1; _deF = 0; _latch = -1; _hit = 0; _wN = 0; }
   LineFeat::Line _line(const uint16_t* scan, float footExp, float dMin, float dMax, float minLen) const;
   float _pid(float e, float dt, float sat, const LmkPhase& P);
 
   const LmkPhase* _ph = nullptr;
   uint8_t _n = 0, _p = 0;
   bool _done = false;
-  float _I = 0, _dPrev = -1, _deF = 0, _latch = -1, _sStop = -1, _dropBase = -1;
+  float _I = 0, _dPrev = -1, _deF = 0, _latch = -1;
   float _lastD = 0, _lastE = 0, _turn = 0;
-  bool _poleFind(const uint16_t* scan, float side, float dMax, float wMax, float iso, float& px, float& py) const;
-  uint8_t _hit = 0, _hitN = 0, _evt = 0, _evtN = 0;   // 5-scan (STOP) / 3-scan (ENTRANCE) bit histories
+  uint8_t _hit = 0;   // 5-scan bit history (STOP)
   float _w[5]; uint8_t _wN = 0;
   float _holdOff = 0, _holdT = 99;                    // last (yawDes - ref) from a line, s since then
   void _gap(Out& o, float ref, float dt) {            // no line this scan: fade the last offset out
