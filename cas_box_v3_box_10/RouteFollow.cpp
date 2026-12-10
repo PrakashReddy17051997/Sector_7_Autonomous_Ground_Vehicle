@@ -103,7 +103,7 @@ bool RouteFollow::start(const Sensors& s, const WallFollow& wf, uint8_t i, float
   _lpOkMs = 0;
   _speed = speed;
   _hasRun = true;
-  _eff = 0; _I = 0; _seen = _lostN = _foundN = _frN = 0; _lowN = 0; _pivoting = false; _yawDesInit = false; _climbN = 0; _climbUntil = 0;
+  _eff = 0; _I = 0; _seen = _lostN = _foundN = _frN = 0; _lowN = 0; _pivoting = false; _yawDesInit = false; _climbN = 0; _climbUntil = 0; _hN = 0; _held = false;   // 10.12.
   _avTries = 0; _stuckN = 0; _backups = 0; _refMs = 0; _overrun = false; _passEff = -99; _forced = 0;
   _wN = 0; _drift = 0; _pivotEndMs = 0; _tapPh = 0; _tapGain = tapGain0;
   _stopAfter = singleLeg ? i : 255;
@@ -152,7 +152,7 @@ void RouteFollow::feedOutput(float l, float r) {
   const float v = 0.5f * (l + r);
   _outV = v;                                  // what REALLY went to the wheels (stuck check)
   _outW = 0.5f * (r - l);                     // turn that really went to the wheels (pivot stuck check)
-  if (v > 0) { _eff += v * dt; _lpEffAcc += v * dt; }
+  if (v > 0 && !_held) { _eff += v * dt; _lpEffAcc += v * dt; }   // 10.12.: no progress while HELD (landmarks still)
   _odo += v * dt;                             // 12.11.: signed (backward counts minus) - detour dead reckoning
 }
 
@@ -354,7 +354,7 @@ void RouteFollow::_jumpToLeg(const Sensors& s, uint8_t k, float qx, float qy, co
   snprintf(_endInfo, sizeof(_endInfo), "leg %u: %s", (unsigned)(_i + 1), why);
   _i = k;
   _loc.beginLeg(_i);
-  _eff = 0; _I = 0; _seen = _lostN = _foundN = _frN = 0; _lowN = 0; _pivoting = false; _yawDesInit = false;
+  _eff = 0; _I = 0; _seen = _lostN = _foundN = _frN = 0; _lowN = 0; _pivoting = false; _yawDesInit = false; _hN = 0; _held = false;   // 10.12.
   _avTries = 0; _backups = 0; _stuckN = 0; _passEff = -99; _wN = 0; _vetoLogged = false; _climbN = 0; _climbUntil = 0;
   _peInit = false; _noTurnEff = -99; _gapDeviating = false; _gapRefOn = false; _gapLaneOn = false; _gapLastMs = 0;
   _curveLeg = -1; _curveDriveLeg = -1; _startTurn = false; _restartCheck = false; _parkMs = 0;
@@ -696,7 +696,7 @@ void RouteFollow::_nextLeg(const Sensors& s, const char* how) {
   _lpAnchorSum = 0;
   _i++;
   _loc.beginLeg(_i);
-  _eff = 0; _I = 0; _seen = _lostN = _foundN = _frN = 0; _lowN = 0; _pivoting = false; _yawDesInit = false;
+  _eff = 0; _I = 0; _seen = _lostN = _foundN = _frN = 0; _lowN = 0; _pivoting = false; _yawDesInit = false; _hN = 0; _held = false;   // 10.12.
   _avTries = 0; _backups = 0; _stuckN = 0; _passEff = -99; _wN = 0; _vetoLogged = false; _climbN = 0; _climbUntil = 0;
   _lmkBegin();
   _state = TURN;
@@ -796,8 +796,49 @@ void RouteFollow::_step(const Sensors& s, const WallFollow& wf) {
     _progCm = med;
     const bool rolling = _state == DRIVE && _why == WHY_ROLL && _l > 0.05f && _r > 0.05f;
     if (rolling && med < 1.0f && s.pitchDeg() < 4.0f) { if (_noProgN < 255) _noProgN++; } else _noProgN = 0;
-    if (_noProgN >= boostAfterSteps) _boost = fminf(boostMax, _boost + boostStep);   // stuck 2 s: gentle push
-    else if (!rolling || med >= 2.0f) _boost = fmaxf(0.0f, _boost - 2.0f * boostStep);
+    // 10.12.: HELD detector on the ranges straight ahead / behind (see heldOn in RouteFollow.h)
+    auto cone = [&](const uint8_t* bins, uint8_t n) -> float {
+      float mn = 0;
+      for (uint8_t q = 0; q < n; q++) { const uint16_t c = s.lidarCm(bins[q]); if (c >= 25 && c <= 500 && (mn == 0 || c < mn)) mn = c; }
+      return mn;                                                       // cm, 0 = nothing seen
+    };
+    static const uint8_t kFront[] = {88, 89, 0, 1, 2}, kRear[] = {43, 44, 45, 46};
+    const float fr = cone(kFront, 5), rr = cone(kRear, 4);
+    _hFront[_hI] = fr; _hRear[_hI] = rr; _hYaw[_hI] = s.yawDeg(); _hEff[_hI] = _eff;
+    const uint8_t oldest = (_hI + 1) % 6;
+    _hI = oldest; if (_hN < 6) _hN++;
+    bool decide = heldOn && _hN >= 6 && s.lidarOk();
+    float fMin = 1e9f, fMax = 0, rMin = 1e9f, rMax = 0; bool rAll = true;
+    for (uint8_t q = 0; q < 6 && decide; q++) {
+      if (_hFront[q] <= 0) { decide = false; break; }                 // nothing straight ahead in 5 m: cannot decide
+      fMin = fminf(fMin, _hFront[q]); fMax = fmaxf(fMax, _hFront[q]);
+      if (_hRear[q] <= 0) rAll = false; else { rMin = fminf(rMin, _hRear[q]); rMax = fmaxf(rMax, _hRear[q]); }
+    }
+    const bool wasHeld = _held;
+    if (decide) {
+      const float dYaw = fabsf(_wrap(s.yawDeg() - _hYaw[oldest]));
+      const bool still = (fMax - fMin) < heldTolCm && (!rAll || (rMax - rMin) < heldTolCm) && dYaw < heldYawDeg;
+      _held = rolling && still && s.pitchDeg() < 4.0f;
+      if (_held && !wasHeld) {
+        _eff = fminf(_eff, _hEff[oldest]);                            // wind the progress back to the start of the window
+        Serial.printf("[route] HELD: range ahead %.0f cm unchanged 1.5 s - progress stopped, push rising\n", fr);
+      }
+      if (!_held && wasHeld) Serial.println("[route] moving again - progress counts, push falling");
+    } else _held = false;
+    const bool blockedAhead = (fr > 0 && fr < kickFrontM * 100.0f) || (s.usCm(0) > 2 && s.usCm(0) < kickUsCm);
+    if (decide) {
+      // progressive both ways: + kickStep per scan while held, - kickStep once it moves (never against an obstacle)
+      if (blockedAhead) _boost = fmaxf(0.0f, _boost - 4.0f * kickStep);
+      else if (_held) _boost = fminf(kickMax, _boost + kickStep);
+      else _boost = fmaxf(0.0f, _boost - kickStep);
+      _kickOn = _boost > boostMax;
+    } else if (_kickOn) {                                              // the range ahead was lost while pushing: ease off
+      _boost = fmaxf(0.0f, _boost - (blockedAhead ? 4.0f : 1.0f) * kickStep);
+      _kickOn = _boost > boostMax;
+    } else {
+      if (_noProgN >= boostAfterSteps) _boost = fminf(boostMax, _boost + boostStep);   // stuck 2 s: gentle push (open area)
+      else if (!rolling || med >= 2.0f) _boost = fmaxf(0.0f, _boost - boostStep);    // 10.12.: falls as gently as it rose
+    }
   }
 
   // ---- 06.11.: on the slope? (ramp mode, see onRamp)

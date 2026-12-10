@@ -208,7 +208,19 @@ public:
   float tapGain0 = 100.0f;    // deg turned per second of tap, start value (learned per run: tapGain())
   float tapAim = 0.8f;        // ask a tap for this share of the error (undershoot, never overshoot)
   uint32_t tapMinMs = 40, tapMaxMs = 300;   // tap length limits (a big turn = several taps)
-  float boostMax = 0.05f, boostStep = 0.01f;   // no progress while rolling: + this per 0.25 s, up to max
+  float boostMax = 0.05f, boostStep = 0.01f;   // no progress while rolling: + this per 0.25 s, up to max (median rule, open areas)
+  // 10.12. HELD (Arjun 27C stuck kick idea, our own code): rolling forward, but the nearest LiDAR range straight ahead
+  // (+-8 deg, 0.25-5 m) and straight behind (if seen) changed < heldTolCm over 1.5 s and the yaw < heldYawDeg -> HELD.
+  // Held: (1) the leg progress (effort) stops counting and is wound back to the start of the 1.5 s window - legs,
+  // landmark phases and IMU curves only move on when the landmarks really moved; (2) the push rises PROGRESSIVELY by
+  // kickStep per 0.25 s up to kickMax (base 0.25 + 0.25 = 0.5 = wheel limit), and falls back by the same step once the
+  // range ahead moves again. Never a push against something close ahead (< kickFrontM or front US < kickUsCm). Offline check on logs 094 / 097 / 099 / 100: fires 2-11 records per run; 094 236-239 s = the ramp 2 entrance hold (pitch -10, wheels 0.44 / 0.16, range ahead 315 cm for 3 s).
+  // Nothing within 5 m straight ahead (open area): cannot decide -> the old median rule and boostMax as before.
+  bool heldOn = true;
+  float heldTolCm = 3.0f, heldYawDeg = 1.0f;
+  float kickMax = 0.25f, kickStep = 0.025f, kickFrontM = 0.60f;   // 0.60: log_097 227-243 s fired 0.45-0.8 m before a wall
+  int kickUsCm = 25;
+  bool held() const { return _held; }
   uint32_t settleMs = 600;    // after a tap: wait this long (and until < 12 deg/s) before deciding again
   float rollBackCmd = 0.2f;   // rolling backwards (obstacle ahead)
   float lookAheadM = 1.5f;    // wall legs: aim at the set distance this far ahead
@@ -260,7 +272,7 @@ public:
   uint32_t swingAfterMs = 4500;   // pivot at full boost and still not turning -> SWING turn: inner wheels stop,
                                   // outer wheels drive (log_028 ramp foot: pivot on the spot did not turn at all)
   float usStopCm = 50;        // front ULTRASONIC this close in 2 scans in a row -> obstacle handling (06.11.; 19.11.: 50, was 20)
-  uint8_t stuckWindows = 3;   // scene unchanged in this many 2 s windows in a row -> back up (was 2)
+  uint8_t stuckWindows = 4;   // 10.12.: 4 (8 s) - the progressive push needs ~4.5 s to reach +0.25 first
   uint8_t boostAfterSteps = 8;  // no progress for 2 s while rolling -> gentle push (was 0.75 s)
   // arcMax = 0 -> no arcs at all: pivots only (if the field test shows arcs stall this rover)
   enum EndRule : uint8_t { RULE_OLD = 0, RULE_COMBINED = 1 };
@@ -316,7 +328,7 @@ public:
   uint16_t rollCarryMs = 0;   // 13.11.: 0 = pivot asked at once, the MotorShaper fades the speed (= log_037 M15)
   // was 1200:        // the pivot keeps the rolling speed in its command, fading to 0 over this
   float _rollV = 0;                   // signed rolling speed carried into the pivot (0 = pivot from rest)
-  float climbPow = 0.40f;             // stuck: push straight at this first (no steering), climbMs long
+  float climbPow = 0.50f;   // 10.12.: 0.40 -> 0.50 (wheel limit)
   uint32_t climbMs = 3000;            // (the 2 s S-curve speed ramp needs ~2 s to reach climbPow)
   uint32_t turnTacticTimeoutMs = 60000;   // a turn may take this long before it gives up (start: PAUSE)
   float backShiftMaxM = 0.6f;         // backward shifts in total per turn (no drop sensor behind the rover)
@@ -632,6 +644,10 @@ public:
 private:
   uint16_t _prevScan[Sensors::kLidarPoints] = {0};
   uint8_t _noProgN = 0;
+  // 10.12.: held detector (1.5 s ring of 6 scans)
+  float _hFront[6] = {0}, _hRear[6] = {0}, _hYaw[6] = {0}, _hEff[6] = {0};
+  uint8_t _hI = 0, _hN = 0;
+  bool _held = false, _kickOn = false;
   float _boost = 0, _progCm = 99;
   uint8_t _why = 0;
   uint8_t _endCode = 0;   // 04.12.: see lastEndCode()

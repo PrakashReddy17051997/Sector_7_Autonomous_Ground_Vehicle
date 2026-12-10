@@ -44,7 +44,7 @@ public:
   float wDown = 1.00f;      // turn: fall per second
   float zero = 0.01f;       // output below this -> 0
   float boost = 0;          // set every loop pass (RouteFollow::boost()), added to forward commands
-  float boostMax = 0.05f;
+  float boostMax = 0.25f;   // 10.12.: RouteFollow decides (kickMax 0.25 when HELD, 0.05 otherwise); vT stays <= 0.5
   bool vComp = false;       // battery: only measured (route effort), the command is NOT scaled
   float vRef = 11.6f;
   // 12.11.: wheelRamp = true (set every loop pass from RouteFollow::wheelRamp(), the K-turn): each WHEEL ramps
