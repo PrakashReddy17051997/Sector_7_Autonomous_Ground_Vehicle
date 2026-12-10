@@ -104,8 +104,8 @@ bool RouteFollow::start(const Sensors& s, const WallFollow& wf, uint8_t i, float
   _speed = speed;
   _hasRun = true;
   _eff = 0; _I = 0; _seen = _lostN = _foundN = _frN = 0; _lowN = 0; _pivoting = false; _yawDesInit = false; _climbN = 0; _climbUntil = 0; _hN = 0; _held = false;   // 10.12.
-  _avTries = 0; _stuckN = 0; _backups = 0; _refMs = 0; _overrun = false; _passEff = -99; _forced = 0;
-  _wN = 0; _drift = 0; _pivotEndMs = 0; _tapPh = 0; _tapGain = tapGain0;
+  _stuckN = 0; _backups = 0; _refMs = 0; _overrun = false; _forced = 0;
+  _wN = 0; _drift = 0; _pivotEndMs = 0;
   _stopAfter = singleLeg ? i : 255;
   _endInfo[0] = 0;
   _lmkBegin();
@@ -128,8 +128,7 @@ bool RouteFollow::resume(float speed) {
     _overrun = false;
   }
   _state = _resumeState == TURN ? TURN : DRIVE;
-  _stuckN = 0; _refMs = 0; _I = 0; _lowN = 0; _pivoting = false; _yawDesInit = false; _tapPh = 0;
-  _obsResumePh = 0;   // v5: a paused detour is not continued after Resume (the leg steering takes the path)
+  _stuckN = 0; _refMs = 0; _I = 0; _lowN = 0; _pivoting = false; _yawDesInit = false;
   _stateMs = millis();
   snprintf(_msg, sizeof(_msg), "resumed leg %u: %s", (unsigned)(_i + 1), _cur().name);
   return true;
@@ -355,7 +354,7 @@ void RouteFollow::_jumpToLeg(const Sensors& s, uint8_t k, float qx, float qy, co
   _i = k;
   _loc.beginLeg(_i);
   _eff = 0; _I = 0; _seen = _lostN = _foundN = _frN = 0; _lowN = 0; _pivoting = false; _yawDesInit = false; _hN = 0; _held = false;   // 10.12.
-  _avTries = 0; _backups = 0; _stuckN = 0; _passEff = -99; _wN = 0; _vetoLogged = false; _climbN = 0; _climbUntil = 0;
+  _backups = 0; _stuckN = 0; _wN = 0; _vetoLogged = false; _climbN = 0; _climbUntil = 0;
   _peInit = false; _noTurnEff = -99; _gapDeviating = false; _gapRefOn = false; _gapLaneOn = false; _gapLastMs = 0;
   _curveLeg = -1; _curveDriveLeg = -1; _startTurn = false; _restartCheck = false; _parkMs = 0;
   _lmkBegin();
@@ -520,7 +519,6 @@ void RouteFollow::_drive(float e, float v, bool fwd) {
 //            (0.35, ramped by MotorShaper), released early by what it still turns after the release
 //            (|rate| * pivotCoastS) - the small rest is done by the rolling PD.
 //   no valid gyro sample (Sensors::imuOk) -> stand (MotorShaper brakes softly).
-// The old tap-and-settle controller (pivots at 0.5) is gone; arcMax / kP / kI are unused.
 void RouteFollow::_control(const Sensors& s) {
   const uint32_t now = millis();
   if (_ctrlMs != 0 && now - _ctrlMs < 10) return;          // 100 Hz; _l / _r stay
@@ -550,26 +548,14 @@ void RouteFollow::_control(const Sensors& s) {
   // 11.11.: after a pivot let it settle 0.6 s before the next one (Kethan's stop-and-check; the early release left
   // ~10 deg and the next pivot started at once - 14 restarts for one 83 deg turn in the sim)
   if (!_pivoting && (ae >= pivotDeg || (!_tgtFwd && ae > turnDoneDeg)) && (ae >= pivotDeg + 20.0f || now - _pivotEndMs > 600)) {
-    _pivoting = true; _pivotMs = now; _tapDir = dir; _hc = 0; _pivBoost = 0;
-    if (turnTactics) { _netM = 0; _kDir = 0; _kYaw0 = s.yawNowDeg(); _tacStart(curveOnly ? TK_KTURN : ((rollStart && fabsf(_outV) < 0.12f) ? TK_ROLL : TK_PIVOT), s, now, true); }   // 18.11.: curveOnly -> K-turn curves only   // 13.11.: standing -> roll first (log_037 M15)
+    _pivoting = true; _tapDir = dir; _hc = 0;
+    _netM = 0; _kDir = 0; _tacStart(TK_KTURN, s, now, true);   // 18.11.: K-turn curves only (no turn on the spot)
   }
   if (_pivoting) {
     const float coast = fminf(14.0f, fabsf(_rate) * pivotCoastS);  // still turns this much after the release (Kethan: 14 deg at 0.35)
     const bool done = ae <= fmaxf(pivotDoneDeg, coast) || dir != _tapDir;
     if (!done) {
-      if (turnTactics) { _tactic(s, dt, now); return; }
-      // old way (turnTactics = false): soft pivot raised gently to 0.50, then a swing
-      if (now - _pivotMs > 1500 && fabsf(_rate) < 3.0f && dt > 0 && dt < 0.1f)
-        _pivBoost = fminf(pivotBoostMax, _pivBoost + pivotBoostRate * dt);
-      const float pc = pivotCmd + _pivBoost;
-      if (_pivBoost >= pivotBoostMax && now - _pivotMs > swingAfterMs && fabsf(_rate) < 3.0f) {
-        const float f = _tgtFwd ? pc : -pc;
-        if (_tapDir > 0) { _l = 0; _r = f; } else { _l = f; _r = 0; }
-        _why = WHY_TAP;
-        return;
-      }
-      _l = _tapDir > 0 ? -pc : pc; _r = -_l;
-      _why = WHY_TAP;
+      _tactic(s, dt, now);   // 10.12. cleanup: the K-turn is the only turn (the old soft pivot + swing is removed)
       return;
     }
     _pivoting = false; _pivotEndMs = now; _tk = TK_NONE;
@@ -577,12 +563,12 @@ void RouteFollow::_control(const Sensors& s) {
 
   // 18.11.: still rolling backward (end of a backward curve) -> first stop softly, then drive forward: a forward
   // command with a heading correction while the wheels still run backward / turn makes them opposite for a moment
-  if (curveOnly && base > 0 && (_outV < -0.02f || (fabsf(_outW) > 0.03f && fabsf(_outW) > fabsf(_outV) + 0.01f))) { _l = _r = 0; _hc = 0; return; }   // |w| > |v| = wheels opposite
+  if (base > 0 && (_outV < -0.02f || (fabsf(_outW) > 0.03f && fabsf(_outW) > fabsf(_outV) + 0.01f))) { _l = _r = 0; _hc = 0; return; }   // |w| > |v| = wheels opposite
   // ---- rolling: PD heading hold (Kethan)
-  // v4b: on the smooth reroute curve a bigger wheel difference (the curve is planned for it)
-  // 18.11.: curveOnly -> the correction is limited by the speed the wheels REALLY have (the S-curve speed ramp is
+  // while curving round an obstacle a bigger wheel difference (rrCorrMax)
+  // 18.11.: the correction is limited by the speed the wheels REALLY have (the S-curve speed ramp is
   // slower than the turn ramp: from standstill the correction alone would make the wheels opposite)
-  const float vRef = curveOnly ? fminf(fabsf(base), fabsf(_outV) + 0.02f) : fabsf(base);
+  const float vRef = fminf(fabsf(base), fabsf(_outV) + 0.02f);
   const float limit = rerouting() ? fminf(rrCorrMax, 0.8f * vRef) : fminf(corrMax, corrFrac * vRef);
   const float want = _clamp((ae > 0.5f ? hKp * e : 0.0f) - hKd * _rate, -limit, limit);
   if (dt <= 0 || dt >= 0.1f) _hc = 0;
@@ -601,12 +587,12 @@ void RouteFollow::_control(const Sensors& s) {
     _trimS += dt;   // 19.11.: learning time (CalibrationManager saves the trim only after enough)
   }
   if (base > 0.1f && dt > 0 && dt < 0.1f) _driveS += dt;
-  // 19.11. (sim, detour + curveOnly: stood for minutes): the TRIM part was not limited by vRef - from standstill
-  // base * trim alone (rover 7: trim up to 0.15 -> 0.03) made |w| > |v|, the curveOnly check above zeroed both, the
-  // next step asked again = a stop-start loop that never moved. curveOnly: the WHOLE wheel difference stays below the
+  // 19.11. (sim, detour with curves only: stood for minutes): the TRIM part was not limited by vRef - from standstill
+  // base * trim alone (rover 7: trim up to 0.15 -> 0.03) made |w| > |v|, the check above zeroed both, the
+  // next step asked again = a stop-start loop that never moved. So the WHOLE wheel difference stays below the
   // speed the wheels really have (both wheels the same direction).
   float diff = _hc + base * trim;
-  if (curveOnly) { const float dl = fminf(0.9f * vRef, 0.8f * fabsf(_outV)); diff = _clamp(diff, -dl, dl); }   // |w| < |v|: never opposite
+  { const float dl = fminf(0.9f * vRef, 0.8f * fabsf(_outV)); diff = _clamp(diff, -dl, dl); }   // |w| < |v|: never opposite
   _l = base - diff;                         // trim: + = more on the right wheel (turns left), like Arjun's RoverTrim
   _r = base + diff;
   _why = _tgtFwd ? WHY_ROLL : WHY_STAND;
@@ -697,7 +683,7 @@ void RouteFollow::_nextLeg(const Sensors& s, const char* how) {
   _i++;
   _loc.beginLeg(_i);
   _eff = 0; _I = 0; _seen = _lostN = _foundN = _frN = 0; _lowN = 0; _pivoting = false; _yawDesInit = false; _hN = 0; _held = false;   // 10.12.
-  _avTries = 0; _backups = 0; _stuckN = 0; _passEff = -99; _wN = 0; _vetoLogged = false; _climbN = 0; _climbUntil = 0;
+  _backups = 0; _stuckN = 0; _wN = 0; _vetoLogged = false; _climbN = 0; _climbUntil = 0;
   _lmkBegin();
   _state = TURN;
   _stateMs = millis();
@@ -750,7 +736,7 @@ void RouteFollow::_step(const Sensors& s, const WallFollow& wf) {
   if (_lpOn && _i < _lp.legs()) {   // 19.11.: not on legs past the map (leg 16: its end would read "path end" at once)
     // v4: during a detour the rover is off the taught path on purpose - the scan match still works there (sim:
     // score 0.85 at 0.8 m off), but the 1 m relocation rule snapped the pose back onto the path
-    _lp.relocOffM = (_state == AVOID && (_avPhase >= 1 || _avMid)) ? 1.8f : 1.0f;
+    _lp.relocOffM = (_state == AVOID && _avPhase >= 1) ? 1.8f : 1.0f;
     for (uint8_t k = 0; k < Sensors::kLidarPoints; k++) _scan[k] = s.lidarCm(k);
     const float dy = _wrap(s.yawDeg() - _lpYawPrev) * DEG_TO_RAD;
     _lpYawPrev = s.yawDeg();
@@ -860,7 +846,7 @@ void RouteFollow::_step(const Sensors& s, const WallFollow& wf) {
   // that was "stuck (out 0.00) - backing up" although nothing was commanded to the motors)
   // v3: while the turn tactics run they handle a stalled turn themselves (log_030: 5 back-ups during the
   // start turn -> PAUSE "stuck" after 50 s)
-  const bool moving = !(_pivoting && turnTactics) &&
+  const bool moving = !_pivoting &&
                       (fabsf(_outV) >= stuckMinOut || (_pivoting && fabsf(_outW) >= stuckMinTurn));
   if (_refMs == 0 || now - _refMs >= 2000) {
     if (_refMs && _refMoving && moving && _state != BACKUP) {
@@ -881,8 +867,6 @@ void RouteFollow::_step(const Sensors& s, const WallFollow& wf) {
     _stuckN = 0;
     // 11.11. (log_032 M47/48: rear wheels hanging on a step, the heading hold kept one side at 0.09): first push
     // STRAIGHT on both wheels (climbPow, no steering) for climbMs, twice per leg - then back up as before
-    // v5: stuck in the middle of a simple detour -> after the push / back-up go on with the detour (not DRIVE)
-    _obsResumePh = (simpleAvoid && _state == AVOID && _avPhase >= 21 && _avPhase <= 26) ? _avPhase : 0;
     if (_climbN < 2) {
       _climbN++;
       _state = BACKUP; _stateMs = now; _climbUntil = now + climbMs;
@@ -902,7 +886,7 @@ void RouteFollow::_step(const Sensors& s, const WallFollow& wf) {
   if (_state == DRIVE && 0.5f * (_l + _r) > 0.05f && fabsf(_outV) < 0.01f) { if (!_guardMs) _guardMs = now; }
   else _guardMs = 0;
   // v5 (Vinay): with the simple detour the hold is an obstacle -> stop + go round (not back up and give up)
-  if (simpleAvoid && _guardMs && now - _guardMs > 1000) {
+  if (_guardMs && now - _guardMs > 1000) {
     _guardMs = 0;
     _obsStart(now, true, "safety stop - going round");
     return;
@@ -920,16 +904,16 @@ void RouteFollow::_step(const Sensors& s, const WallFollow& wf) {
   switch (_state) {
     case BACKUP: {
       // v5: the straight climb push keeps the 35 cm rule too (it pushed to 22 cm from a box in the host sim)
-      if (simpleAvoid && now < _climbUntil && _obsFrontCmNow(s, nullptr) <= obsStopCm + obsLeadCm) _climbUntil = now;
+      if (now < _climbUntil && _obsFrontCmNow(s, nullptr) <= obsStopCm + obsLeadCm) _climbUntil = now;
       // v5: after a push / back-up in the middle of a simple detour: go on with the detour
-      const uint8_t back = _obsResumePh ? (uint8_t)AVOID : (uint8_t)DRIVE;
+      const uint8_t back = (uint8_t)DRIVE;
       if (now < _climbUntil) { _l = _r = climbPow; return; }               // climb push first
       if (_climbUntil != 0 && now - _climbUntil < 300) { _l = _r = 0; return; }
-      if (_climbUntil != 0) { _climbUntil = 0; _state = back; if (_obsResumePh) { _avPhase = _obsResumePh; _obsResumePh = 0; _stateMs = now; } return; }   // after the push: drive on (check again)
+      if (_climbUntil != 0) { _climbUntil = 0; _state = back; return; }   // after the push: drive on (check again)
       // 12.11. (found with tools/sim_v3): the climb-push change of 11.11. had deleted this line - since then "backing
       // up" never reversed, it kept the last command (often forward into the wall)
       _l = _r = -backupCmd;
-      if (now - _stateMs >= 2500) { _state = back; _l = _r = 0; if (_obsResumePh) { _avPhase = _obsResumePh; _obsResumePh = 0; _stateMs = now; } }
+      if (now - _stateMs >= 2500) { _state = back; _l = _r = 0; }
       return;
     }
 
@@ -947,11 +931,11 @@ void RouteFollow::_step(const Sensors& s, const WallFollow& wf) {
       }
       // 06.11.: never hang in TURN (heading not reachable, blocked, ramp foot): after turnTimeoutMs drive the
       // leg anyway - the rolling heading hold keeps correcting, the leg-end checks run again
-      if (now - _stateMs > (turnTactics ? turnTacticTimeoutMs : turnTimeoutMs)) {
+      if (now - _stateMs > turnTacticTimeoutMs) {
         _state = DRIVE; _pivoting = false; _hc = 0; _noTurnEff = _eff; _stateMs = now;
         if (((imuCurveLegs >> _i) & 1u) && _curveDriveLeg != (int8_t)_i) { _curveDriveLeg = (int8_t)_i; _curveEff0 = _eff; }
         snprintf(_msg, sizeof(_msg), "leg %u: turn time-out, driving on", (unsigned)(_i + 1));
-        Serial.printf("[route] leg %u: turn not finished after %u ms (err %.0f deg) -> drive\n", (unsigned)(_i + 1), (unsigned)turnTimeoutMs, e);
+        Serial.printf("[route] leg %u: turn not finished after %u ms (err %.0f deg) -> drive\n", (unsigned)(_i + 1), (unsigned)turnTacticTimeoutMs, e);
         return;
       }
       _drive(e, _speed, _front(s) > 0.6f);  // _control pivots on the gyro until the heading is reached
@@ -959,63 +943,10 @@ void RouteFollow::_step(const Sensors& s, const WallFollow& wf) {
     }
 
     case AVOID: {
-      if (simpleAvoid && curveAvoid) { _avoidCurve(s, L, ry, now); return; }   // v6: close-obstacle recovery (curves)
-      if (simpleAvoid) { _avoidSimple(s, L, ry, now); return; } // v5 (Vinay): 35 cm stop, turn, side keeping
-      if (smartAvoid) { _avoidSmart(s, L, ry, now); return; }   // v4
-      const float fr = _front(s);
-      if (_avPhase == 0) {                     // wait: people / bikes pass by
-        _l = _r = 0;
-        for (uint8_t i = 0; i < Sensors::kLidarPoints; i++) _scan[i] = s.lidarCm(i);
-        // path mode: free again = nothing NEW (not in the leg map) in the corridor ahead; mapped walls
-        // close to the taught path are fine (you drove past them in the teaching run)
-        const bool lpFree = pathLocked() && _corridor(s, 0, 0.18f, 1.5f) > lpStopM + 0.05f && _lp.newPointsAhead(_scan, 0.35f, avoidEnterM) < 2;
-        const bool lpTurn = _pathSteer() && fabsf(_pathErrRad()) * RAD_TO_DEG > 2.0f * turnDoneDeg + 12.0f && !_gapRecent(now);   // v6: curve back, no K-turn
-        if (lpTurn) { _state = TURN; _stateMs = now; return; }
-        if (lpFree || fr > avoidFreeM - 0.2f) { _state = DRIVE; strlcpy(_msg, "way free again", sizeof(_msg)); return; }
-        if (now - _stateMs < 3000) return;
-        // closest free direction, never right where the open edge is
-        float best = 999;
-        for (int a = 20; a <= 60 && best > 900; a += 10) {
-          for (int sg = -1; sg <= 1; sg += 2) {
-            const float phi = sg * a;          // + = right
-            if (phi > 0 && L.noRight) continue;
-            if (_corridor(s, phi, 0.35f, 1.5f) >= avoidFreeM) { best = phi; break; }
-          }
-        }
-        if (best > 900) {
-          if (++_avTries >= 3) { pause("blocked - help me, then Resume"); return; }
-          _stateMs = now;                      // wait another 3 s
-          strlcpy(_msg, "blocked - waiting", sizeof(_msg));
-          return;
-        }
-        _avTarget = _wrap(ry - best);          // yaw + = left
-        _avPhase = 1;
-        strlcpy(_msg, best < 0 ? "obstacle - passing left" : "obstacle - passing right", sizeof(_msg));
-        return;
-      }
-      if (_avPhase == 1) {                     // turn to the free direction (roll BACK between taps)
-        const float e = _wrap(_avTarget - ry);
-        if (fabsf(e) < turnDoneDeg && !_pivoting) { _avPhase = 2; _avEff = _eff; _l = _r = 0; return; }
-        _drive(e, _speed, false);
-        return;
-      }
-      if (_avPhase == 2) {                     // sidestep until the leg direction is free
-        if (fr < avoidEnterM || _eff - _avEff > 3.0f) { _avPhase = 0; _stateMs = now; _l = _r = 0; return; }
-        const float back = _corridor(s, -_wrap(L.ref - ry), 0.35f, 1.5f);  // along the leg (+ = right)
-        if (_eff - _avEff > 0.4f && (back >= 1.45f || pathLocked())) { _avPhase = 3; _l = _r = 0; return; }
-        _drive(_wrap(_avTarget - ry), _speed, true);
-        return;
-      }
-      {                                        // phase 3: turn back parallel to the leg / towards the path
-        const float e = _pathSteer() ? _pathErrRad() * RAD_TO_DEG : _wrap(L.ref - ry);
-        if (fabsf(e) < turnDoneDeg && !_pivoting) {
-          _state = DRIVE; _passEff = _eff; _l = _r = 0;
-          strlcpy(_msg, "obstacle passed", sizeof(_msg));
-          return;
-        }
-        _drive(e, _speed, fr > 0.6f);
-        return;
-      }
+      // 10.12. cleanup: the only obstacle handling left is the v6 curved avoidance (stop, backward curve, curve round);
+      // the v3 sidestep, v4 smart detour / smooth reroute and v5 stop-and-turn detour are removed
+      _avoidCurve(s, L, ry, now);
+      return;
     }
 
     case DRIVE: {
@@ -1030,76 +961,15 @@ void RouteFollow::_step(const Sensors& s, const WallFollow& wf) {
           _eff - _noTurnEff > noTurnAfterTimeoutEff && !_gapRecent(now)) {   // v6: after avoiding: curve back, no K-turn
         _state = TURN; _stateMs = now; _l = _r = 0; return;   // 06.11.: the turn timer starts NOW
       }
-      // closer than hardStopM: ALWAYS handle it (log_014: the static filter let it drive into a wall the
-      // teaching run had also seen - in the teaching run you turned before it). A leg that ends at a wall
-      // ahead (END_FRONT) ends here.
       const bool ramp = onRamp();   // 06.11.: ramp leg AND on the slope now (was: the whole ramp leg)
       float vCap = _speed;
-      if (simpleAvoid) {
-        // v5 (Vinay): stop 35 cm before it, then turn + go round with the side ultrasonic (see RouteFollow.h).
-        // On the slope the LiDAR sees the ramp surface: no detour there (SafetyGuard ultrasonic + tilt stay on).
+      {
+        // obstacle detection (v5) -> curved avoidance (v6). On the slope the LiDAR sees the ramp surface: no detour
+        // there (SafetyGuard ultrasonic + tilt stay on).
         _gapOk = false;                                              // v6: _obsDetect sets it for this step
         _wallBias = 0;                                               // 19.11.: _obsDetect sets it (not on the slope)
         if (!ramp && _obsDetect(s, L, now, vCap)) return;
-      } else {
-      // v4b: a new thing seen EARLY (up to rrLookM, 2 scans in a row) -> smooth reroute without stopping
-      if (smartAvoid && smoothReroute && !ramp && !_lmkOn && pathLocked() && _lp.score() >= avMinScore) {
-        float nl = 0;
-        for (uint8_t k = 0; k < Sensors::kLidarPoints; k++) _scan[k] = s.lidarCm(k);
-        const float fn = _lp.newAhead(_scan, 0.35f, rrLookM, &nl);
-        if (fn < rrLookM && fn > 1.2f) { if (_rrN < 255) _rrN++; } else _rrN = 0;
-        if (_rrN >= 2 && !(L.end == END_FRONT && _eff >= 0.3f * L.effort) && _rrTry(s, L, ry, fn, nl, now)) { _rrN = 0; return; }
       }
-      // path mode, locked: walls of the taught map only count closer than 0.25 m (you drove the
-      // teaching run within 5-25 cm of things in places); NEW things (not in the map) at hardStopM
-      // (narrow corridor 0.18 m = rover half width + 5 cm: the teaching run passed walls that close)
-      const bool lpk = pathLocked() && _lp.newPointsAhead(_scan, 0.35f, hardStopM) < 2;
-      // log_020 leg 9 end: drove into a mapped structure to 20 cm (the old 0.20 here) - the teaching run
-      // had turned before it. Mapped walls in the rover-wide corridor now stop at lpStopM.
-      const float hs = lpk ? lpStopM : hardStopM;
-      const float frStop = lpk ? _corridor(s, 0, 0.18f, 1.5f) : fr;
-      if (!ramp && frStop < hs) {
-        if (L.end == END_FRONT && _eff >= 0.3f * L.effort) { _nextLeg(s, "wall ahead reached"); return; }
-        _lowN = 1;   // with this pass: 2 -> obstacle handling now
-      }
-      bool blocked = lpk ? frStop < hs : fr < avoidEnterM;
-      // something ahead that the teaching run also saw there (wall at a turn, railing, ramp edge)
-      // is static: drive on - but only if it is still farther than hardStopM. Only >= 2 NEW points
-      // start the obstacle handling.
-      if (blocked && !lpk && fr >= hs && staticFilter) {
-        if (pathLocked()) blocked = _lp.newPointsAhead(_scan, 0.35f, avoidEnterM) >= 2;   // vs the leg map (cm-exact)
-        else if (_loc.hasMap()) blocked = _loc.newPointsAhead(_scan, 0.35f, avoidEnterM) >= 2;
-      }
-      // 06.11. (log_028 pole): the front ultrasonic is an obstacle sensor too - the LiDAR misses thin
-      // things close up (< 25 cm). Not on the slope (it sees the ramp surface there).
-      const int usf = s.usCm(0);
-      // 19.11. (log_043, rain): the front ultrasonic read 16 cm while the LiDAR saw > 4 m free -> false obstacle.
-      // It counts when the LiDAR front (+-30 deg) also sees something within usf + 40 cm, or when the reading keeps
-      // coming closer while driving (a thin thing the LiDAR misses: 4 scans, >= 4 cm closer) - a wet sensor stays put.
-      if (!ramp && usf > 2 && usf < usStopCm) {
-        uint16_t lf = 0xFFFF;
-        for (int8_t k = -8; k <= 7; k++) { const uint16_t cm = s.lidarCm((uint8_t)((k + 90) % 90)); if (cm > 15 && cm < lf) lf = cm; }
-        if (_usN == 0) _usFirst = usf;
-        if (_usN < 255) _usN++;
-        if ((lf != 0xFFFF && lf < (uint16_t)(usf + 40)) || (_usN >= 4 && _usFirst - usf >= 4)) blocked = true;
-      } else _usN = 0;
-      // v4: a NEW thing (not in the leg map) on the locked path counts from avoidPlanM (1.5 m), not only inside
-      // hardStopM - with the 2 s S-curve stop the rover rolled ~0.3 m into it (obstacle_sim scenario 1)
-      // (only with a reliable match: with a weak one mapped walls land beside their cells and look new -
-      // replay of log_027: 11 false starts, 7 of them at score < 0.6 or at a leg start with people around)
-      float farNew = 99;
-      if (smartAvoid && !ramp && _lp.score() >= avMinScore) farNew = _newAhead(s, avoidPlanM, nullptr);
-      if (farNew < avoidPlanM) blocked = true;
-      if (ramp) blocked = false;
-      _lowN = blocked ? (uint8_t)(_lowN + 1) : 0;
-      // two scans in a row: a real obstacle; three if it is only seen far ahead (> 0.9 m) - still >= 1.2 m left
-      if (_lowN >= (farNew < avoidPlanM && farNew > 0.9f && frStop >= hs && fr >= avoidEnterM ? 3 : 2)) {
-        _state = AVOID; _avPhase = 0; _stateMs = now; _l = _r = 0; _lowN = 0;
-        _avStillMs = 0; _avObA = 99; _avObL = 0; _avMid = false;
-        strlcpy(_msg, "obstacle - waiting", sizeof(_msg));
-        return;
-      }
-      }   // !simpleAvoid
       const float v = fminf(_speed, vCap);     // v5: slower only close to an obstacle (else no slowing down: wheel differences stall it)
       // 05.12.: lmkPathOverLegs - the taught path steers while the match is good (hysteresis), else the landmark steering
       if (_lmkOn && ((lmkPathOverLegs >> _i) & 1u)) {
@@ -1124,10 +994,7 @@ void RouteFollow::_step(const Sensors& s, const WallFollow& wf) {
       bool valid = _wallNow(s, wf, L.side, d, wy, rms, pts) && fabsf(_wrap(wy - L.ref)) < wallTolDeg;
       if (valid) valid = _wallFilter(d, wy);   // median of the last 5, single outliers (log_014: -2 -> -29 deg) dropped
       float yawDes = L.ref;
-      const bool passing = _eff - _passEff < 2.5f;  // just passed an obstacle: parallel, no approach
-      if (L.kind == WALL && valid && passing) {
-        yawDes = wy;
-      } else if (L.kind == WALL && valid) {
+      if (L.kind == WALL && valid) {
         // pure pursuit on the wall line: aim at the set distance lookAheadM ahead (+ = towards the wall)
         const float app = _clamp(atan2f(d - L.dSet, lookAheadM) * RAD_TO_DEG, -maxApproachDeg, maxApproachDeg);
         yawDes = wy + (L.side < 0 ? app : -app);
@@ -1156,7 +1023,6 @@ void RouteFollow::_step(const Sensors& s, const WallFollow& wf) {
         _peInit = false;
         _drive(_wrap(_yawDesF - ry), v, true);                                         // fallback: wall / heading
       }                                         // fallback: wall / heading
-      if (_avTries && _eff - _avEff > 3.0f) _avTries = 0;
 
       // ---- end of the leg?
       const bool gate = _eff >= L.gate * L.effort;
@@ -1417,11 +1283,8 @@ bool RouteFollow::_kBackRoom(const Sensors& s, float margin) const {
 }
 
 void RouteFollow::_tacStart(uint8_t t, const Sensors& s, uint32_t now, bool first) {
-  if (first) { _tkNext = 1; _tkCycles = 0; }
-  _tk = t; _tkMs = _tkWinMs = now; _tkYaw = s.yawNowDeg(); _shiftM = 0; _tkBoosted = false; _rollV = 0;
-  // shifts alternate: back when the rover is already ahead of where the turn began (or forward is not allowed),
-  // forward when it is behind -> it stays within +-fwdMoveStartM / backShiftMaxM of its start (log_031: two back
-  // shifts used up the back allowance, after that only the locked pivot was left)
+  (void)first;
+  _tk = t; _tkMs = now; _shiftM = 0;
   if (t == TK_KTURN) {
     // next piece: the other direction than the last one if there is room, else the same, else none (wait)
     const bool fwdRoom = _kFwdRoom(s, 0.10f);
@@ -1430,149 +1293,47 @@ void RouteFollow::_tacStart(uint8_t t, const Sensors& s, uint32_t now, bool firs
     if ((want < 0 && !backRoom) || (want > 0 && !fwdRoom)) want = (int8_t)-want;
     if ((want < 0 && !backRoom) || (want > 0 && !fwdRoom)) want = 0;
     _kDir = want;
-    _shiftBack = want < 0;
-  }
-  if (t == TK_SHIFT || t == TK_ROLL) {
-    const bool fwdRoom = _corridor(s, 0, 0.25f, 1.5f) > 1.0f && _floorAhead(s) && _netM < (_startTurn ? fwdMoveStartM : fwdMoveMaxM) - 0.25f;
-    const bool backRoom = _rearFree(s) && -_netM < backShiftMaxM - 0.25f;
-    _shiftBack = (_netM > 0.05f && backRoom) || !fwdRoom;     // back if ahead (and possible), else forward if possible
   }
   static const char* kN[] = {"-", "pivot", "swing", "shift", "arc", "rest", "roll+pivot", "K-turn"};
   if (t != TK_REST) {
-    snprintf(_tacMsg, sizeof(_tacMsg), "turn: %s%s", kN[t], (t == TK_SHIFT || t == TK_ROLL) ? (_shiftBack ? " back" : " fwd") :
-             t == TK_KTURN ? (_kDir < 0 ? " backward curve" : (_kDir > 0 ? " forward curve" : " - no room, waiting")) : "");
+    snprintf(_tacMsg, sizeof(_tacMsg), "turn: %s%s", kN[t], t == TK_KTURN ? (_kDir < 0 ? " backward curve" : (_kDir > 0 ? " forward curve" : " - no room, waiting")) : "");
     Serial.printf("[route] %s (%.0f deg to go)\n", _tacMsg, _ctrlErr);
   }
 }
 
 void RouteFollow::_tactic(const Sensors& s, float dt, uint32_t now) {
-  // 12.11.: roll+pivot first (see ROLLING START), the older tactics after two tries
-  static const uint8_t kSeqRoll[] = {TK_ROLL, TK_ROLL, TK_ARC, TK_ROLL, TK_SWING};
-  static const uint8_t kSeq[] = {TK_PIVOT, TK_SWING, TK_SHIFT, TK_PIVOT, TK_ARC, TK_SHIFT};
-  // start turn (log_031 at M1: a pivot gave ~5 deg right after each shift, then locked again; swing / arc gave ~1 deg
-  // and used up the forward room): only pivot <-> shift, the shifts alternating forward / back around the start point
-  static const uint8_t kSeqStart[] = {TK_PIVOT, TK_SHIFT};
-  static const uint8_t kSeqStartRoll[] = {TK_ROLL};          // start (raised path): roll+pivot only, alternating back/fwd
-  const uint8_t* seq = rollStart ? (_startTurn ? kSeqStartRoll : kSeqRoll) : (_startTurn ? kSeqStart : kSeq);
-  const uint8_t nSeq = rollStart ? (_startTurn ? sizeof(kSeqStartRoll) : sizeof(kSeqRoll)) : (_startTurn ? sizeof(kSeqStart) : sizeof(kSeq));
+  // 10.12. cleanup: only the K-turn is left (curveOnly since 18.11.: both wheels the same direction, no turn on the
+  // spot); the pivot / roll / swing / arc / shift tactics of 11.-13.11. are removed
   const float d = _tapDir;                                   // + = turn left
-  const float yaw = s.yawNowDeg();
-  const float moved = fabsf(_wrap(yaw - _tkYaw));
-  _floorOk = _floorAhead(s);
-  if (dt > 0 && dt < 0.1f) _netM += _outV * dt;                         // signed rolling in this turn (1 m/s per unit)
-  const float fwdMax = _startTurn ? fwdMoveStartM : fwdMoveMaxM;
-  const bool fwdOk = _corridor(s, 0, 0.25f, 1.5f) > 1.0f && _floorOk && _netM < fwdMax;
+  _floorOk = _floorAhead(s);                                 // the front-angled ultrasonic still sees the floor (_kFwdRoom)
+  if (dt > 0 && dt < 0.1f) _netM += _outV * dt;              // signed rolling in this turn (1 m/s per unit)
   _why = WHY_TAP;
   _l = _r = 0;
-  bool stalled = false;
-  auto window = [&](uint32_t firstMs, uint32_t nextMs, float minDeg) {
-    const uint32_t w = (_tkWinMs == _tkMs) ? firstMs : nextMs;
-    if (now - _tkWinMs < w) return false;
-    if (moved >= minDeg) { _tkWinMs = now; _tkYaw = yaw; return false; }
-    return true;
-  };
-  switch (_tk) {
-    case TK_KTURN: {
-      // one piece of the K-turn: both wheels the same direction, the outer one fast (see K-TURN in RouteFollow.h)
-      if (dt > 0 && dt < 0.1f) _shiftM += fabsf(_outV) * dt;
-      const bool back = _kDir < 0;
-      if (_kDir == 0) {                                     // no room either way: stand, look again every 1 s
-        if (now - _tkMs > 1000) _tacStart(TK_KTURN, s, now, false);
-        return;
-      }
-      // a piece ends when the room in its direction is used up, or the rover is kSegM/2 past where the turn began
-      // (forward and backward pieces then balance: it stays within +-0.2 m) - unless the other direction has no
-      // room, then it goes on up to the forward / backward limits
-      const bool ok = back ? _kBackRoom(s, 0.0f) : _kFwdRoom(s, 0.0f);
-      const bool otherRoom = back ? _kFwdRoom(s, 0.10f) : _kBackRoom(s, 0.10f);
-      const bool half = back ? (_netM <= -0.5f * kSegM) : (_netM >= 0.5f * kSegM);
-      if (!ok || (half && otherRoom && _shiftM > 0.1f) || _shiftM >= 2.0f * kSegM || now - _tkMs > kSegMs) {
-        _tacStart(TK_KTURN, s, now, false);
-        return;
-      }
-      // turning left (d > 0): forward = right wheel fast; backward = LEFT wheel fast backward (r - l > 0 both times)
-      // 18.11.: a new piece starts only once the last one has stopped - else the per-wheel ramps pass through
-      // OPPOSITE wheels for ~0.5 s (left still backward, right already forward = a turn on the spot)
-      if ((back && _outV > 0.02f) || (!back && _outV < -0.02f)) { _l = _r = 0; return; }
-      const float o = kOuter, in = kInner;
-      if (!back) { if (d > 0) { _l = in; _r = o; } else { _l = o; _r = in; } }
-      else       { if (d > 0) { _l = -o; _r = -in; } else { _l = -in; _r = -o; } }
-      return;
-    }
-    case TK_ROLL: {
-      // ROLLING START: straight at rollCmd (back / forward chosen in _tacStart) until the wheels really move, then
-      // straight into the pivot - no REST in between (that is the point: the turn starts while rolling)
-      const bool ok = _shiftBack ? (_rearFree(s) && -_netM < backShiftMaxM) : fwdOk;
-      if (dt > 0 && dt < 0.1f) _shiftM += fabsf(_outV) * dt;
-      if (!ok || fabsf(_outV) >= rollGoV || _shiftM >= rollMaxM || now - _tkMs > 3000) {   // 13.11.: was 1.8 s (S-curve needs 2 s)
-        const uint8_t keepNext = _tkNext;
-        const float carry = ok ? (_shiftBack ? -rollCmd : rollCmd) : 0.0f;   // blocked: no rolling on into it
-        _tacStart(TK_PIVOT, s, now, false);
-        _tkNext = keepNext;
-        _tkBoosted = true;                                 // 0.5 at once (rover 7)
-        _rollV = carry;
-        _l = carry - turnCmd * d; _r = carry + turnCmd * d;
-        return;
-      }
-      const float v = _shiftBack ? -rollCmd : rollCmd;
-      _l = _r = v;
-      break;
-    }
-    case TK_PIVOT: {
-      // 11.11.: Kethan's Turn-90 (cas_box_kethan_log): 0 -> 0.35 in 1 s (MotorShaper wUp 0.35/s), kept while it turns
-      // >= 1 deg per 2 s; no response -> raised to turnCmd (0.50) for one more window, then the next tactic
-      const float pc = _tkBoosted ? turnCmd : kethanCmd;
-      // rolling start: the rolling speed stays in the command and fades out over rollCarryMs, so the wheels are
-      // still moving when the turn command arrives (the MotorShaper ramps cannot make it a pivot from rest)
-      float cv = 0;
-      if (_rollV != 0 && now - _tkMs < rollCarryMs) {
-        const bool okC = _rollV < 0 ? (_rearFree(s) && -_netM < backShiftMaxM) : fwdOk;
-        cv = okC ? _rollV * (1.0f - (float)(now - _tkMs) / rollCarryMs) : 0.0f;
-        if (!okC) _rollV = 0;
-      }
-      _l = cv - pc * d; _r = cv + pc * d;
-      stalled = window(2000, 1500, 1.0f);
-      if (stalled && !_tkBoosted) { _tkBoosted = true; _tkWinMs = now; _tkYaw = yaw; stalled = false; }
-      // 12.11. late: Kethan's pivot is ALWAYS tried first (it turns on rover 4 / smooth floor); no turn response
-      // (< 1 deg in its windows) -> K-turn for the rest of this turn
-      if (stalled && kTurn) { _tacStart(TK_KTURN, s, now, false); return; }
-      // 12.11.: stalled with the rolling start on -> roll again at once (no REST: the next turn starts from motion)
-      if (stalled && rollStart && seq[_tkNext % nSeq] == TK_ROLL) {
-        _tkNext = (_tkNext + 1) % nSeq;
-        _tacStart(TK_ROLL, s, now, false);
-        return;
-      }
-      break;
-    }
-    case TK_SWING:
-      if (!fwdOk) { stalled = true; break; }
-      if (d > 0) { _l = 0; _r = turnCmd; } else { _l = turnCmd; _r = 0; }
-      stalled = window(2500, 1500, 3.0f);
-      break;
-    case TK_ARC:
-      if (!fwdOk) { stalled = true; break; }
-      if (d > 0) { _l = 0.15f; _r = turnCmd; } else { _l = turnCmd; _r = 0.15f; }
-      stalled = window(3000, 2000, 3.0f) || now - _tkMs > (_startTurn ? 2000u : 6000u);
-      break;
-    case TK_SHIFT: {
-      const bool ok = _shiftBack ? (_rearFree(s) && -_netM < backShiftMaxM) : fwdOk;
-      if (!ok || _shiftM >= 0.30f || now - _tkMs > 4500) { stalled = true; break; }
-      const float v = _shiftBack ? -0.20f : 0.25f;
-      _l = _r = v;
-      if (dt > 0 && dt < 0.1f) _shiftM += fabsf(_outV) * dt;
-      break;
-    }
-    default:                                                 // REST: wheels to zero, then the next tactic
-      if (now - _tkMs >= 500 && fabsf(_outV) < 0.02f && fabsf(_outW) < 0.02f) {
-        if (_tkNext >= nSeq) { _tkNext = 0; _tkCycles++; }
-      // forward rolling not allowed / used up: skip swing + arc (pivot and the back shift remain)
-      if (!(_corridor(s, 0, 0.25f, 1.5f) > 1.0f && _floorAhead(s) && _netM < (_startTurn ? fwdMoveStartM : fwdMoveMaxM)))
-        while (seq[_tkNext % nSeq] == TK_SWING || seq[_tkNext % nSeq] == TK_ARC) _tkNext = (_tkNext + 1) % nSeq;
-        _tacStart(seq[_tkNext++], s, now, false);
-      }
-      return;
+  // one piece of the K-turn: both wheels the same direction, the outer one fast (see K-TURN in RouteFollow.h)
+  if (dt > 0 && dt < 0.1f) _shiftM += fabsf(_outV) * dt;
+  const bool back = _kDir < 0;
+  if (_kDir == 0) {                                     // no room either way: stand, look again every 1 s
+    if (now - _tkMs > 1000) _tacStart(TK_KTURN, s, now, false);
+    return;
   }
-  if (stalled) { _l = _r = 0; _tacStart(TK_REST, s, now, false); }
+  // a piece ends when the room in its direction is used up, or the rover is kSegM/2 past where the turn began
+  // (forward and backward pieces then balance: it stays within +-0.2 m) - unless the other direction has no
+  // room, then it goes on up to the forward / backward limits
+  const bool ok = back ? _kBackRoom(s, 0.0f) : _kFwdRoom(s, 0.0f);
+  const bool otherRoom = back ? _kFwdRoom(s, 0.10f) : _kBackRoom(s, 0.10f);
+  const bool half = back ? (_netM <= -0.5f * kSegM) : (_netM >= 0.5f * kSegM);
+  if (!ok || (half && otherRoom && _shiftM > 0.1f) || _shiftM >= 2.0f * kSegM || now - _tkMs > kSegMs) {
+    _tacStart(TK_KTURN, s, now, false);
+    return;
+  }
+  // turning left (d > 0): forward = right wheel fast; backward = LEFT wheel fast backward (r - l > 0 both times)
+  // 18.11.: a new piece starts only once the last one has stopped - else the per-wheel ramps pass through
+  // OPPOSITE wheels for ~0.5 s (left still backward, right already forward = a turn on the spot)
+  if ((back && _outV > 0.02f) || (!back && _outV < -0.02f)) { _l = _r = 0; return; }
+  const float o = kOuter, in = kInner;
+  if (!back) { if (d > 0) { _l = in; _r = o; } else { _l = o; _r = in; } }
+  else       { if (d > 0) { _l = -o; _r = -in; } else { _l = -in; _r = -o; } }
+  return;
 }
 
 // START TURN (state TURN right after start() found the rover facing off the leg):
@@ -1634,371 +1395,11 @@ void RouteFollow::_startTurnStep(const Sensors& s, float ry, uint32_t now) {
   snprintf(_msg, sizeof(_msg), "leg %u: %s", (unsigned)(_i + 1), L.name);
 }
 
-// ---- v4: smart obstacle handling (see RouteFollow.h, "SMART OBSTACLES") --------------------------------------
-
-// New (not mapped) thing in the corridor ahead (2 x 0.35 m): distance (m) along the nose, 99 = none. Only on the
-// LOCKED path - without the cm-exact leg map a wall at a corner would look like an obstacle at 1.5 m (the v3 rules
-// at avoidEnterM / hardStopM stay in charge there).
-float RouteFollow::_newAhead(const Sensors& s, float look, float* lat) {
-  if (!pathLocked()) return 99.0f;
-  for (uint8_t k = 0; k < Sensors::kLidarPoints; k++) _scan[k] = s.lidarCm(k);
-  return _lp.newAhead(_scan, 0.35f, look, lat);
-}
-
-// The obstacle ahead: its edges from the scan (points at about its distance, neighbours < 0.3 m apart), the
-// side with the smaller shift whose 45 deg diagonal and side ultrasonic are free. false = no way round.
-bool RouteFollow::_avCluster(const Sensors& s, float& front, float& lo, float& hi) const {
-  front = _corridor(s, 0, 0.35f, 3.0f);
-  if (front >= 3.0f) return false;
-  float lat[Sensors::kLidarPoints];
-  uint8_t n = 0;
-  for (uint8_t k = 0; k < Sensors::kLidarPoints; k++) {
-    const uint16_t cm = s.lidarCm(k);
-    if (cm < 25) continue;
-    const float a = (k * 4.0f + 2.0f) * DEG_TO_RAD, rr = cm / 100.0f, al = rr * cosf(a), lt = rr * sinf(a);   // lt + = right
-    if (al >= front - 0.15f && al <= front + 0.6f && fabsf(lt) < 2.0f) lat[n++] = lt;
-  }
-  if (!n) return false;
-  for (uint8_t x = 1; x < n; x++) for (uint8_t q = x; q > 0 && lat[q - 1] > lat[q]; q--) { const float t = lat[q]; lat[q] = lat[q - 1]; lat[q - 1] = t; }
-  int seed = -1;
-  for (uint8_t k = 0; k < n; k++) if (fabsf(lat[k]) < 0.35f && (seed < 0 || fabsf(lat[k]) < fabsf(lat[seed]))) seed = k;
-  if (seed < 0) return false;
-  int a = seed, b = seed;
-  while (a > 0 && lat[a] - lat[a - 1] < 0.3f) a--;
-  while (b < n - 1 && lat[b + 1] - lat[b] < 0.3f) b++;
-  lo = lat[a]; hi = lat[b];                                     // left edge (most negative), right edge
-  return true;
-}
-
-bool RouteFollow::_avPlan(const Sensors& s, const Leg& L, float& shift, int8_t& dir, float& along) {
-  float front, lo, hi;
-  if (!_avCluster(s, front, lo, hi)) return false;
-  if (hi - lo > avMaxWidthM) { strlcpy(_msg, "obstacle too wide - waiting", sizeof(_msg)); return false; }
-  // a 4 deg LiDAR bin hides up to front * sin(4 deg) of the edge: add it
-  const float binM = front * 0.07f;
-  const float sL = fmaxf(-lo + avClearM + binM, 0.25f), sR = fmaxf(hi + avClearM + binM, 0.25f);
-  const float sn = sinf(avAngleDeg * DEG_TO_RAD);
-  auto ok = [&](float sh, int8_t d) {
-    if (sh > avMaxShiftM || (d < 0 && L.noRight)) return false;
-    const int u = s.usCm(d > 0 ? 1 : 2);                          // side ultrasonic: nothing right beside the rover
-    if (u > 2 && u < 50) return false;
-    const float need = sh / sn + 0.2f;                           // the diagonal up to the shift + half the rover
-    return _corridor(s, -d * avAngleDeg, 0.25f, need) >= need - 0.01f;   // rover half width 0.13 + 0.12; + = right
-  };
-  const bool okL = ok(sL, 1), okR = ok(sR, -1);
-  if (!okL && !okR) { strlcpy(_msg, "obstacle - no free side, waiting", sizeof(_msg)); return false; }
-  dir = (okL && (!okR || sL <= sR)) ? 1 : -1;
-  shift = dir > 0 ? sL : sR;
-  along = front;
-  Serial.printf("[route] obstacle %.2f m ahead, %.2f m wide (%.2f..%.2f) -> detour %s, shift %.2f m\n", front, hi - lo, lo, hi,
-                dir > 0 ? "left" : "right", shift);
-  return true;
-}
-
-// AVOID with smartAvoid: 0 stand + watch, 1 OUT (45 deg), 2 PASS (parallel), 3 BACK (45 deg back to the line)
-void RouteFollow::_avoidSmart(const Sensors& s, const Leg& L, float ry, uint32_t now) {
-  for (uint8_t i = 0; i < Sensors::kLidarPoints; i++) _scan[i] = s.lidarCm(i);
-  if (_avPhase >= 1) {                                           // dead-reckoned offset from the line (m, + = left)
-    const float de = (_odo - _avEffPrev) * lmkMPerEff, rel = _wrap(ry - _avBase) * DEG_TO_RAD;
-    _avEffPrev = _odo;
-    _avLat += de * sinf(rel);
-    _avS += de * cosf(rel);
-    if (now - _stateMs > 60000) { pause("detour took > 60 s - help me, Resume"); return; }
-  }
-  // never turn on the spot with something closer than 0.22 m to the centre (the body corners sweep ~0.2 m)
-  // (18.11.: curveOnly - the K-turn pieces check their own room ahead / behind; no on-the-spot sweep)
-  if (_pivoting && _avPhase >= 1 && !curveOnly) {
-    uint16_t mn = 999;
-    for (uint8_t k = 0; k < Sensors::kLidarPoints; k++) { const uint16_t c = s.lidarCm(k); if (c >= 15 && c < mn) mn = c; }
-    if (mn < 22) { pause("too close to turn - move me, Resume"); return; }
-  }
-  const float fr = _front(s);
-  const bool fwdOk = _corridor(s, 0, 0.20f, 1.0f) > 0.45f;    // detour: the rover-wide corridor decides
-  if (_avPhase >= 10) { _rerouteStep(s, L, ry, now); return; }   // v4b smooth reroute
-  if (_avPhase == 0) {
-    _l = _r = 0;
-    // free again? nothing new within avoidPlanM on the locked path / corridor free otherwise
-    float lat = 0;
-    const float nd = pathLocked() ? _lp.newAhead(_scan, 0.35f, avoidPlanM + 0.5f, &lat) : _corridor(s, 0, 0.35f, avoidPlanM + 0.5f);
-    const bool free = pathLocked() ? (nd >= avoidPlanM && _corridor(s, 0, 0.18f, 1.5f) > lpStopM + 0.05f) : fr > avoidFreeM - 0.2f;
-    // re-planning in the middle of a detour: pass only once really beside it (the minimum lateral goal reached)
-    if (free && _avMid && _avDir * (_avLat - _avGoalMin) >= 0) {
-      if (_corridor(s, -_wrap(_avBase - ry), 0.20f, 1.0f) >= 0.60f) {   // the way parallel to the line is free
-        _avMid = false; _avPhase = 2; _avEffPrev = _odo; strlcpy(_msg, "obstacle - passing", sizeof(_msg)); return;
-      }
-      const float g = _avLat + _avDir * 0.20f;                   // the corner is still in the way: 0.2 m further out
-      if (fabsf(g) <= avMaxShiftM) {
-        _avGoal = _avGoalMin = g; _avMid = false; _avPhase = 1; _avEffPrev = _odo;
-        strlcpy(_msg, "obstacle - a bit further out", sizeof(_msg)); return;
-      }
-    }
-    if (_avMid && _avTries >= 7) { pause("detour blocked - help me, then Resume"); return; }
-    if (free && _avMid && _avPhase0Out()) {                       // not beside it yet: carry on OUT to the planned offset
-      _avPhase = 1; _avEffPrev = _odo; _avMid = false; strlcpy(_msg, "obstacle - detour (going on)", sizeof(_msg)); return;
-    }
-    if (free) { _avMid = false; _state = DRIVE; strlcpy(_msg, "way free again", sizeof(_msg)); return; }
-    // moving or standing? (judged only when the rover itself stands)
-    // the obstacle = its cluster (front distance + centre of its edges): a flat face jitters point by point
-    float cf = 99, clo = 0, chi = 0;
-    const bool cl = _avCluster(s, cf, clo, chi);
-    const float cc = cl ? 0.5f * (clo + chi) : 0.0f;
-    if (fabsf(_outV) > 0.03f || !cl) { _avObA = cl ? cf : 99; _avObL = cc; _avStillMs = 0; return; }
-    const bool moved = _avObA < 90 && (fabsf(cf - _avObA) > avMoveM || fabsf(cc - _avObL) > avMoveM);
-    _avObA = cf; _avObL = cc;
-    if (moved) { _avStillMs = 0; strlcpy(_msg, "obstacle moving - waiting", sizeof(_msg)); }
-    else if (!_avStillMs) _avStillMs = now;
-    const bool still = _avStillMs && now - _avStillMs >= staticMs;
-    if (!still && now - _stateMs < 3000) return;                // people pass by: wait (max 3 s)
-    float shift, along; int8_t dir;
-    if (!_avPlan(s, L, shift, dir, along)) {
-      if (now - _stateMs < 3000) return;
-      // 12.11. (tools/sim_v3): too close to curve out of the way (rover 7 cannot turn on the spot) -> back up
-      // straight ~0.5 m (BACKUP: 2.5 s at backupCmd) and plan again from there
-      if (_avTries < 5 && _rearFree(s) && fr < 1.0f && !(L.end == END_FRONT && _eff >= 0.3f * L.effort)) {   // 18.11.: was 2 (curves need more room)
-        _avTries++; _state = BACKUP; _stateMs = now; _climbUntil = 0;
-        strlcpy(_msg, "obstacle too close to go round - backing up", sizeof(_msg));
-        Serial.println("[route] obstacle: no room to curve out -> back up and plan again");
-        return;
-      }
-      if (++_avTries >= 7) { pause("blocked - help me, then Resume"); return; }   // 18.11.: was 3 - wait + re-plan first
-      _stateMs = now;                                            // wait another 3 s, then plan again
-      return;
-    }
-    if (!_avMid) { _avBase = ry; _avLat = 0; _avS = 0; }       // a fresh detour (standing, facing it): the line is here
-    _avMid = false;
-    _avDir = dir; _avShift = shift;
-    _avGoal = _clamp(_avLat + dir * shift, -avMaxShiftM, avMaxShiftM);   // lateral goal of OUT (m, + = left)
-    _avGoalMin = _avLat + dir * fmaxf(shift - (avClearM - avMinClearM), 0.2f);   // enough if the diagonal runs out
-    _avAlong = _avS + along;                                     // where the obstacle is, along the line
-    _avEffPrev = _odo;
-    _avPhase = 1; _avTries++; _stateMs = now;
-    snprintf(_msg, sizeof(_msg), "obstacle - detour %s (%.0f cm)", dir > 0 ? "left" : "right", shift * 100.0f);
-    return;
-  }
-  // something in the way of the detour (rover-wide corridor): already beside the obstacle with the minimum
-  // clearance -> pass it now; else stand and re-plan, keeping the line and the offset
-  // (the rover-wide corridor ahead along the PASS direction = the line: that is where it goes next)
-  if (_corridor(s, 0, 0.20f, 1.0f) < 0.40f && !_pivoting && _avPhase == 1 && _avDir * (_avLat - _avGoalMin) >= 0 &&
-      _corridor(s, -_wrap(_avBase - ry), 0.20f, 1.0f) >= 0.60f) {
-    _avPhase = 2; strlcpy(_msg, "obstacle - passing (tight)", sizeof(_msg));
-  }
-  if (_corridor(s, 0, 0.20f, 1.0f) < 0.40f && !_pivoting && !(_avPhase == 2 && fabsf(_wrap(_avBase - ry)) > turnDoneDeg)) {
-    _avPhase = 0; _avMid = true; _stateMs = now; _avStillMs = 0; _avObA = 99; _l = _r = 0; _avTries++;
-    strlcpy(_msg, "detour blocked - re-planning", sizeof(_msg));
-    return;
-  }
-  if (_avPhase == 1) {                                           // OUT: until beside the obstacle + clearance
-    if (_avDir * (_avLat - _avGoal) >= 0) { _avPhase = 2; strlcpy(_msg, "obstacle - passing", sizeof(_msg)); }
-    else if (_avS > _avAlong + 0.3f) { _avPhase = 0; _avMid = true; _stateMs = now; _avStillMs = 0; _avObA = 99; _l = _r = 0; return; }   // past it without the shift: re-check
-    _drive(_wrap(_avBase + _avDir * avAngleDeg - ry), _speed, fwdOk);
-    return;
-  }
-  if (_avPhase == 2) {                                           // PASS: parallel until it is behind
-    const bool beside = _besideLine(s);                          // something between the rover and the line?
-    if (_avS >= _avAlong + 0.6f && !beside) { _avPhase = 3; _avBackS = _avS; _avBackDir = 0; strlcpy(_msg, "obstacle passed - back to the line", sizeof(_msg)); }
-    _drive(_wrap(_avBase - ry), _speed, true);
-    return;
-  }
-  // BACK: 45 deg towards the line until the offset is gone (locked: the localiser's cross-track, else dead
-  // reckoning), then the normal leg rules (pursuit / wall / heading)
-  // the side to go back to is fixed when BACK starts (no flip-flopping when dead reckoning and the localiser disagree)
-  if (_avBackDir == 0) _avBackDir = (pathLocked() ? _lp.crossTrack() : _avLat) > 0 ? -1 : 1;
-  const int8_t back = _avBackDir;
-  const bool onLine = (pathLocked() && fabsf(_lp.crossTrack()) < 0.15f) ||
-                      (pathLocked() && back * _lp.crossTrack() > 0.0f) ||   // localiser: crossed the path
-                      (!pathLocked() && -back * _avLat <= 0.10f);
-  if (onLine || _avS - _avBackS > 2.0f * _avShift + 1.0f) {
-    _peInit = false;
-    _state = DRIVE; _passEff = _eff;
-    strlcpy(_msg, "obstacle passed", sizeof(_msg));
-    Serial.printf("[route] detour done (%.1f m along, %.2f m off)\n", _avS, _avLat);
-    return;
-  }
-  _drive(_wrap(_avBase + back * avAngleDeg - ry), _speed, fwdOk);
-}
-
-// ---- v4b: smooth reroute (see RouteFollow.h, "SMOOTH REROUTE") -------------------------------------------------
-#ifdef RR_DEBUG
-#define RRDBG(w) Serial.printf("[rr] %s front %.2f\n", w, front)
-#else
-#define RRDBG(w)
-#endif
-
-// something beside the rover between it and the line (the obstacle not yet passed)?
-bool RouteFollow::_besideLine(const Sensors& s) const {
-  for (uint8_t k = 0; k < Sensors::kLidarPoints; k++) {
-    const uint16_t cm = s.lidarCm(k);
-    if (cm < 25) continue;
-    const float a = (k * 4.0f + 2.0f) * DEG_TO_RAD, rr = cm / 100.0f, al = rr * cosf(a), lt = rr * sinf(a);
-    const float toLine = _avLat > 0 ? lt : -lt;                  // the line is right of the rover when it is left of it
-    if (al > -0.4f && al < 0.5f && toLine > 0.1f && toLine < fabsf(_avLat) + 0.3f) return true;
-  }
-  return false;
-}
-
-// Edges of the obstacle about front m ahead whose centre is near latHintCw (+ = right): points at its distance,
-// neighbours < 0.3 m apart. lo = left edge, hi = right edge (cw lateral, m).
-bool RouteFollow::_rrEdges(const Sensors& s, float front, float latHintCw, float& lo, float& hi) const {
-  float lat[Sensors::kLidarPoints];
-  uint8_t n = 0;
-  for (uint8_t k = 0; k < Sensors::kLidarPoints; k++) {
-    const uint16_t cm = s.lidarCm(k);
-    if (cm < 25) continue;
-    const float a = (k * 4.0f + 2.0f) * DEG_TO_RAD, rr = cm / 100.0f, al = rr * cosf(a), lt = rr * sinf(a);   // lt + = right
-    if (al >= front - 0.15f && al <= front + 0.6f && fabsf(lt) < 2.5f) lat[n++] = lt;
-  }
-  if (!n) return false;
-  for (uint8_t x = 1; x < n; x++) for (uint8_t q = x; q > 0 && lat[q - 1] > lat[q]; q--) { const float t = lat[q]; lat[q] = lat[q - 1]; lat[q - 1] = t; }
-  int seed = -1;
-  for (uint8_t k = 0; k < n; k++) if (fabsf(lat[k] - latHintCw) < 0.35f && (seed < 0 || fabsf(lat[k] - latHintCw) < fabsf(lat[seed] - latHintCw))) seed = k;
-  if (seed < 0) return false;
-  int a = seed, b = seed;
-  while (a > 0 && lat[a] - lat[a - 1] < 0.3f) a--;
-  while (b < n - 1 && lat[b + 1] - lat[b] < 0.3f) b++;
-  lo = lat[a]; hi = lat[b];
-  return true;
-}
-
-float RouteFollow::_curveY(const Curve& c, float sx) {
-  if (sx <= c.s0) return c.y0;
-  if (sx < c.s0 + c.l) { const float u = (sx - c.s0) / c.l; return c.y0 + (c.g - c.y0) * u * u * (3.0f - 2.0f * u); }
-  if (c.sb < 0 || sx <= c.sb) return c.g;
-  if (sx < c.sb + c.l2) { const float u = (sx - c.sb) / c.l2; return c.g * (1.0f - u * u * (3.0f - 2.0f * u)); }
-  return 0.0f;
-}
-
-// Is the curve between sFrom and sTo free? Every LiDAR point (into the line frame: rover at _avS / _avLat, heading
-// rel off the line) against the rover body (0.4 m long) swept along the curve: lateral distance >= clear.
-bool RouteFollow::_rrFree(const Sensors& s, const Curve& c, float rel, float sFrom, float sTo, float clear) const {
-  const float cr = cosf(rel), sr = sinf(rel);
-  for (uint8_t k = 0; k < Sensors::kLidarPoints; k++) {
-    const uint16_t cm = s.lidarCm(k);
-    if (cm < 25) continue;
-    const float a = (k * 4.0f + 2.0f) * DEG_TO_RAD, rr = cm / 100.0f, al = rr * cosf(a), ll = -rr * sinf(a);   // ll + = left
-    const float px = _avS + al * cr - ll * sr, py = _avLat + al * sr + ll * cr;
-    if (px < sFrom - 0.2f || px > sTo + 0.2f) continue;
-    for (int j = -1; j <= 1; j++) {
-      const float sc = px + 0.2f * j;
-      if (sc < sFrom || sc > sTo) continue;
-      if (fabsf(py - _curveY(c, sc)) < clear) return false;
-    }
-  }
-  return true;
-}
-
-// Plan a smooth reroute around the new thing front m ahead (lateral latL, + = left). Starts a fresh line frame
-// when no detour is running. true = AVOID phase 10.
-bool RouteFollow::_rrTry(const Sensors& s, const Leg& L, float ry, float front, float latL, uint32_t now) {
-  const bool fresh = _state != AVOID;
-  const float base = fresh ? _lineYaw(L, ry) : _avBase, sNow = fresh ? 0.0f : _avS;
-  const float yNow = fresh ? (pathLocked() ? _lp.crossTrack() : 0.0f) : _avLat;
-  const float rel = _wrap(ry - base) * DEG_TO_RAD;
-  float lo, hi;
-  if (!_rrEdges(s, front, -latL, lo, hi)) { RRDBG("no seed"); return false; }
-  if (hi - lo > rrMaxWidthM) { RRDBG("too wide"); return false; }   // wide things: stop + 45 deg detour (handles walls beside better)
-  const float bin = fmaxf(front * 0.035f, 0.08f), v = fminf(_speed, rrSpeed), w = rrTurnDegS * DEG_TO_RAD;   // edge margin: half a 4 deg bin, >= 8 cm
-  Curve best = {0, 0, 0, 1, -1, 1};
-  float bestCost = 1e9f;
-  for (int8_t d = 1; d >= -1; d -= 2) {
-    if (d < 0 && L.noRight) continue;
-    const float g = d > 0 ? yNow - lo + avClearM + bin : yNow - hi - avClearM - bin;   // lateral goal (+ = left)
-    if (fabsf(g) > avMaxShiftM) { RRDBG("shift"); continue; }
-    const int u = s.usCm(d > 0 ? 1 : 2);
-    if (u > 2 && u < 50) { RRDBG("us"); continue; }
-    const float lr = _clamp(sqrtf(6.0f * fabsf(g - yNow) * v / w), rrMinRampM, rrMaxRampM);
-    if (front < 0.7f * lr + 0.5f) { RRDBG("room"); continue; }   // seen too late for a curve the rover can follow
-    const Curve c = {sNow, yNow, g, lr, -1, lr};
-    if (!_rrFree(s, c, rel, sNow, sNow + front + 1.0f, rrClearM)) { RRDBG("not free"); continue; }
-    const float cost = fabsf(g - yNow);
-    if (cost < bestCost) { bestCost = cost; best = c; }
-  }
-  if (bestCost > 1e8f) return false;
-  if (fresh) { _avBase = base; _avS = 0; _avLat = yNow; _avTries = 0; }
-  _avEffPrev = _odo;
-  _rc = best;
-  _avAlong = sNow + front;
-  _avDir = best.g > yNow ? 1 : -1;
-  _avShift = fabsf(best.g - yNow);
-  _avGoal = best.g; _avGoalMin = best.g - _avDir * (avClearM - avMinClearM);   // if it hands over to the 45 deg rules
-  _rrObY = yNow - 0.5f * (lo + hi);                              // obstacle centre, line frame (+ = left)
-  _avMid = false;
-  _state = AVOID; _avPhase = 10; _stateMs = now;
-  snprintf(_msg, sizeof(_msg), "reroute %s (%.1f m ahead, %.0f cm)", _avDir > 0 ? "left" : "right", front, fabsf(best.g - yNow) * 100.0f);
-  Serial.printf("[route] smooth reroute: obstacle %.2f m ahead, %.2f m wide -> %s to %.2f m, ramp %.1f m\n", front, hi - lo,
-                _avDir > 0 ? "left" : "right", best.g, best.l);
-  return true;
-}
-
-// 10 ramp out, 11 hold, 12 ramp back - pure pursuit on the planned curve, re-checked on every scan
-void RouteFollow::_rerouteStep(const Sensors& s, const Leg& L, float ry, uint32_t now) {
-  (void)L;
-  const float rel = _wrap(ry - _avBase) * DEG_TO_RAD;
-  const float v = fminf(_speed, rrSpeed), w = rrTurnDegS * DEG_TO_RAD;
-  // closer = sharper picture (at 3 m a 40 cm box is 1-2 LiDAR points): re-measure the edges on every scan of the
-  // ramp-out and move the curve further out if needed (only outwards; too far -> stop, the 45 deg rules decide)
-  const float ahead = _avAlong - _avS;
-  if ((_avPhase == 10 || _avPhase == 11) && ahead > 0.3f) {
-    float lo, hi;
-    if (_rrEdges(s, ahead, -(_rrObY - _avLat), lo, hi) && hi - lo <= avMaxWidthM) {
-      const float bin = fmaxf(ahead * 0.035f, 0.08f);
-      const float need = _avDir > 0 ? _avLat - lo + avClearM + bin : _avLat - hi - avClearM - bin;
-      if (_avDir * (need - _rc.g) > 0.03f) {
-        if (fabsf(need) > avMaxShiftM) {
-          _avPhase = 0; _avMid = true; _stateMs = now; _avStillMs = 0; _avObA = 99; _l = _r = 0;
-          strlcpy(_msg, "obstacle wider - stopping", sizeof(_msg));
-          return;
-        }
-        const float lr = _clamp(sqrtf(6.0f * fabsf(need - _avLat) * v / w), rrMinRampM * 0.6f, rrMaxRampM);
-        _rc = {_avS, _avLat, need, lr, -1, _rc.l2};
-        _avGoal = need; _avGoalMin = need - _avDir * (avClearM - avMinClearM);
-        _avPhase = 10;
-        _rrObY = _avLat - 0.5f * (lo + hi);
-      }
-    }
-  }
-  if (_avPhase == 10 && _avS >= _rc.s0 + _rc.l) _avPhase = 11;
-  if (_avPhase == 11 && _avS >= _avAlong + 0.6f && !_besideLine(s)) {   // passed: plan the way back
-    Curve c = _rc;
-    c.sb = _avS;
-    c.l2 = _clamp(sqrtf(6.0f * fabsf(_rc.g) * v / w), rrMinRampM, rrMaxRampM);
-    if (_rrFree(s, c, rel, _avS, c.sb + c.l2, rrClearM)) {
-      _rc = c; _avPhase = 12;
-      strlcpy(_msg, "obstacle passed - curving back", sizeof(_msg));
-    } else if (_avS > _avAlong + 4.0f) {                         // no way back for 4 m: stop, the 45 deg rules decide
-      _avPhase = 0; _avMid = true; _stateMs = now; _avStillMs = 0; _avObA = 99; _l = _r = 0;
-      strlcpy(_msg, "no way back - stopping", sizeof(_msg));
-      return;
-    }
-  }
-  if (_avPhase == 12 && _avS >= _rc.sb + _rc.l2) {
-    _state = DRIVE; _passEff = _eff; _peInit = false;
-    strlcpy(_msg, "obstacle passed", sizeof(_msg));
-    Serial.printf("[route] smooth reroute done (%.1f m along, %.2f m off)\n", _avS, _avLat);
-    return;
-  }
-  // what lies ahead on the curve still free? (something new, or the obstacle bigger than it looked)
-  const float sEnd = _avPhase == 12 ? _rc.sb + _rc.l2 : fmaxf(_avAlong + 0.8f, _rc.s0 + _rc.l);
-  if (!_rrFree(s, _rc, rel, _avS, sEnd, rrClearM - 0.05f) || _corridor(s, 0, 0.18f, 1.0f) < 0.35f) {
-    _avPhase = 0; _avMid = true; _stateMs = now; _avStillMs = 0; _avObA = 99; _l = _r = 0;   // firm stop, re-plan
-    strlcpy(_msg, "reroute blocked - stopping", sizeof(_msg));
-    Serial.println("[route] smooth reroute blocked -> stop, 45 deg detour rules");
-    return;
-  }
-  // pure pursuit on the curve
-  const float st = _avS + rrLd, yt = _curveY(_rc, st);
-  const float want = _avBase + atan2f(yt - _avLat, rrLd) * RAD_TO_DEG;
-  _drive(_wrap(want - ry), v, true);
-}
-
+// ---- obstacle detection + curved avoidance ---------------------------------------------------------------------
 // direction of the line a detour returns to: the taught path ahead when locked, else the leg heading
 float RouteFollow::_lineYaw(const Leg& L, float ry) const {
   if (pathLocked()) return _wrap(ry + _lp.headingErrorToWaypoint(1.5f) * RAD_TO_DEG);
   return L.ref;
-}
-
-// a detour was under way (offset taken, obstacle not yet passed) -> continue it rather than drive back over it
-bool RouteFollow::_avPhase0Out() const {
-  return _avDir != 0 && fabsf(_avLat) > 0.15f && _avS < _avAlong + 0.3f;
 }
 
 // ---- v5 (16.11., Vinay): SIMPLE SENSOR DETOUR - see RouteFollow.h "SIMPLE SENSOR DETOUR" ----------------------------
@@ -2026,136 +1427,9 @@ float RouteFollow::_obsFrontCmNow(const Sensors& s, bool* agree, float half, flo
   return fminf(lid, us);
 }
 
-// Side ultrasonic, median of the last 3 readings (one wrong echo does not count). os +1 left, -1 right. 999 = none.
-void RouteFollow::_obsUsUpdate(const Sensors& s) {
-  for (uint8_t j = 0; j < 2; j++) {
-    const int u = s.usCm(j == 0 ? 1 : 2);
-    _usHist[j][_usHi] = (u > 2 && u < Sensors::kUsMaxCm) ? (float)u : 999.0f;
-    float a = _usHist[j][0], b = _usHist[j][1], c = _usHist[j][2];
-    _usSide[j] = fmaxf(fminf(a, b), fminf(fmaxf(a, b), c));   // median of 3
-  }
-  _usHi = (_usHi + 1) % 3;
-}
-void RouteFollow::_obsUsReset(const Sensors& s) {
-  for (uint8_t j = 0; j < 2; j++) {
-    const int u = s.usCm(j == 0 ? 1 : 2);
-    const float v = (u > 2 && u < Sensors::kUsMaxCm) ? (float)u : 999.0f;
-    _usHist[j][0] = _usHist[j][1] = _usHist[j][2] = v; _usSide[j] = v;
-  }
-  _usHi = 0;
-}
-
-// LiDAR points on side os (+1 left) between alMin..alMax along the rover (m, + = ahead of the LiDAR):
-// 2nd closest sideways distance (m, 9 = none) and how many points are closer than latMax.
-float RouteFollow::_obsLidarSide(const Sensors& s, int8_t os, float alMin, float alMax, float latMax, uint8_t* n) const {
-  float b1 = 9.0f, b2 = 9.0f;
-  uint8_t c = 0;
-  for (uint8_t k = 0; k < Sensors::kLidarPoints; k++) {
-    const uint16_t cm = s.lidarCm(k);
-    if (cm < 25) continue;
-    const float a = (k * 4.0f + 2.0f) * DEG_TO_RAD, rr = cm / 100.0f, al = rr * cosf(a), lt = rr * sinf(a);   // lt + = right
-    const float side = os > 0 ? -lt : lt;
-    if (side <= 0.05f || al < alMin || al > alMax) continue;
-    if (side < latMax) c++;
-    if (side < b1) { b2 = b1; b1 = side; } else if (side < b2) b2 = side;
-  }
-  if (n) *n = c;
-  return b2;
-}
-
-// LiDAR, in the line-direction frame (relDeg = rover heading - line direction, + = left): 2nd closest point
-// ahead (m along the line) inside a lane of half width `half` whose centre is offM to the left (+) of the rover.
-// look = nothing in the lane.
-float RouteFollow::_obsLaneFree(const Sensors& s, float relDeg, float offM, float half, float look) const {
-  float b1 = look, b2 = look;
-  for (uint8_t k = 0; k < Sensors::kLidarPoints; k++) {
-    const uint16_t cm = s.lidarCm(k);
-    if (cm < 25) continue;
-    const float a = (relDeg - (k * 4.0f + 2.0f)) * DEG_TO_RAD, rr = cm / 100.0f;   // CCW from the line direction
-    const float al = rr * cosf(a), lt = rr * sinf(a) - offM;                       // lt + = left of the lane centre
-    if (al <= 0 || fabsf(lt) >= half) continue;
-    if (al < b1) { b2 = b1; b1 = al; } else if (al < b2) b2 = al;
-  }
-  return b2;
-}
-
-// Gap (cm, from the body) to the obstacle on side os: LiDAR beside / just ahead of the rover + the FILTERED side
-// ultrasonic. The two are checked against each other: an ultrasonic far below a clear LiDAR picture that is not
-// stable (the median already dropped single echoes) still counts - it may be something low the LiDAR looks over.
-float RouteFollow::_obsSideCmNow(const Sensors& s, int8_t os, float alMax) const {
-  const float lid = _obsLidarSide(s, os, -0.05f, alMax, 9.0f, nullptr);
-  const float lidCm = lid < 9.0f ? lid * 100.0f - lidarSideCm : 999.0f;
-  return fminf(lidCm, _usSide[os > 0 ? 0 : 1]);
-}
-
-// Heading correction (deg, + = left) that holds obsSideKeepCm to the obstacle on side os. awayOnly: only push away.
-float RouteFollow::_obsKeep(float sideCm, int8_t os, bool awayOnly) const {
-  if (sideCm >= obsSeeCm) return 0.0f;
-  float c = obsKeepKp * (sideCm - _keepCm);         // + = too far -> towards it, - = too close -> away (19.11.: the gap chosen)
-  if (awayOnly && c > 0) c = 0;
-  return os * _clamp(c, -obsKeepMaxDeg, obsKeepMaxDeg);
-}
-
-// Which way round and how steep: +1 left, -1 right, 0 = no way. Uses the LiDAR picture of the obstacle:
-//   edges (lo..hi) and front face distance -> the sideways shift needed (edge + half body + keep gap) and the
-//   angle that clears the near corner: atan(edge + half body + obsCornerM, distance to the face), limited to
-//   obsMinDeg..obsMaxDeg (a narrow pole -> ~30 deg, a 0.5 m box -> ~45 deg, a wide one -> ~60 deg).
-//   The LiDAR must show that diagonal free (rover width + 7 cm, up to the shift); if not, 15 deg steeper, up to 90.
-//   Both ways possible: the smaller shift, then the flatter angle, then more room.
-int8_t RouteFollow::_obsChooseSide(const Sensors& s, const Leg& L) {
-  const float hw = lidarSideCm / 100.0f;
-  float fr = 0, lo = 0, hi = 0;
-  const bool cl = _avCluster(s, fr, lo, hi);                       // obstacle edges (lo left, hi right; + = right)
-  if (!cl) { fr = fmaxf(_corridor(s, 0, obsHalfWM, 2.0f), 0.3f); lo = -0.25f; hi = 0.25f; }   // not seen: assume 0.5 m
-  const float rel = _wrap(_stepRy - (pathLocked() ? _lineYaw(L, _stepRy) : _stepRy));   // rover vs the line direction
-  float shift[2], ang[2], room[2], keep[2];
-  bool ok[2];
-  // 19.11. CORRIDOR MODE: a side counts only if the LANE beside the obstacle is free for the body (LiDAR, from the
-  // rover past the obstacle) - a wall 1 m to the side made the detour run into it. The keep gap is tried at
-  // obsSideKeepCm, then halfway, then obsMinKeepCm (narrow passages); the first that fits is used for the detour.
-  const float keeps[3] = {obsSideKeepCm, 0.5f * (obsSideKeepCm + obsMinKeepCm), obsMinKeepCm};
-  for (uint8_t j = 0; j < 2; j++) {
-    const int8_t d = j == 0 ? 1 : -1;                              // +1 left
-    const float edge = fmaxf(d > 0 ? -lo : hi, 0.0f);
-    const float corner = edge + hw + obsCornerM;
-    ok[j] = false; keep[j] = obsSideKeepCm; ang[j] = 90; shift[j] = 9;
-    room[j] = _corridor(s, -d * 90.0f, obsHalfWM, 2.0f);
-    if ((d < 0 && L.noRight) || _usSide[j] <= obsMinKeepCm) continue;
-    for (uint8_t k = 0; k < 3 && !ok[j]; k++) {
-      const float sh = edge + hw + keeps[k] / 100.0f + 0.035f * fr;   // + half a 4 deg LiDAR bin
-      if (sh > obsMaxShiftM) continue;
-      // the lane at that offset, body + 5 cm wide, from here to obsLaneLookM past the obstacle face
-      const float look = fr + obsLaneLookM;
-      if (_obsLaneFree(s, rel, d * sh, hw + 0.05f, look) < look - 0.01f) continue;
-      // the diagonal out to it (rover width + 7 cm), steeper in 15 deg steps if the LiDAR shows it blocked
-      float a = _clamp(atan2f(corner, fmaxf(fr - 0.05f, 0.20f)) * RAD_TO_DEG, obsMinDeg, obsMaxDeg);
-      bool free = false;
-      for (; a <= 90.01f; a += 15.0f) {
-        const float sa = sinf(fminf(a, 90.0f) * DEG_TO_RAD), len = sh / sa + 0.40f;
-        if (_corridor(s, -d * fminf(a, 90.0f), hw + 0.07f, len) >= len - 0.01f) { free = true; break; }
-      }
-      if (!free) continue;
-      ok[j] = true; keep[j] = keeps[k]; shift[j] = sh; ang[j] = fminf(a, 90.0f);
-    }
-  }
-  Serial.printf("[route] obstacle %s: face %.2f m, edges %.2f..%.2f | left %s shift %.2f at %.0f deg keep %.0f | right %s shift %.2f at %.0f deg keep %.0f\n",
-                cl ? "(LiDAR)" : "(not in LiDAR, assumed 0.5 m)", fr, lo, hi, ok[0] ? "ok" : "NO", shift[0], ang[0], keep[0],
-                ok[1] ? "ok" : (L.noRight ? "NO (noRight)" : "NO"), shift[1], ang[1], keep[1]);
-  int8_t d = 0;
-  if (!ok[0] && !ok[1]) return 0;
-  if (ok[0] != ok[1]) d = ok[0] ? 1 : -1;
-  else if (fabsf(keep[0] - keep[1]) > 1.0f) d = keep[0] > keep[1] ? 1 : -1;   // the wider gap first
-  else if (fabsf(shift[0] - shift[1]) > 0.10f) d = shift[0] < shift[1] ? 1 : -1;
-  else if (fabsf(ang[0] - ang[1]) > 1.0f) d = ang[0] < ang[1] ? 1 : -1;
-  else d = room[0] >= room[1] ? 1 : -1;
-  const uint8_t jj = d > 0 ? 0 : 1;
-  _avShift = shift[jj]; _avAng = ang[jj]; _keepCm = keep[jj];
-  return d;
-}
-
 void RouteFollow::_obsStart(uint32_t now, bool force, const char* why) {
-  _state = AVOID; _avPhase = curveAvoid ? 40 : 20; _stateMs = now; _l = _r = 0; _lowN = 0; _gapDeviating = false;
-  _obsForce = force; _avMid = false; _usReset = true; _obsRoomDone = false; _obsReplanN = 0; _keepCm = obsSideKeepCm; _obsStallMs = 0;
+  _state = AVOID; _avPhase = 40; _stateMs = now; _l = _r = 0; _lowN = 0; _gapDeviating = false;
+  _obsForce = force;
   if (why) strlcpy(_msg, why, sizeof(_msg));
 }
 
@@ -2164,7 +1438,7 @@ bool RouteFollow::_obsDetect(const Sensors& s, const Leg& L, uint32_t now, float
   for (uint8_t k = 0; k < Sensors::kLidarPoints; k++) _scan[k] = s.lidarCm(k);
   bool agree = false;
   float lidF = 999.0f;
-  float f = _obsFrontCmNow(s, &agree, curveAvoid ? lidarSideCm / 100.0f + 0.03f : 0.0f, &lidF);   // v6: the body strip
+  float f = _obsFrontCmNow(s, &agree, lidarSideCm / 100.0f + 0.03f, &lidF);   // v6: the body strip
   // 19.11. (log_048): the front ultrasonic alone (floor echo 40-70 cm) counts only below obsUsAloneCm
   if (!agree && f < lidF && f >= obsUsAloneCm) f = lidF;
   // 19.11. (log_048, leg 6): wall keep-off - closest LiDAR point beside the body (0.1 m behind .. 0.6 m ahead of the
@@ -2186,11 +1460,11 @@ bool RouteFollow::_obsDetect(const Sensors& s, const Leg& L, uint32_t now, float
     _wallBias = _clamp(b, -wallKeepMaxDeg, wallKeepMaxDeg);
   }
   // v6: curved avoidance may bend the route direction this step (not on a ramp leg, not where the leg ends at a wall)
-  _gapOk = curveAvoid && !((rampLegs >> _i) & 1u) && !(L.end == END_FRONT && _eff >= 0.3f * L.effort);
+  _gapOk = !((rampLegs >> _i) & 1u) && !(L.end == END_FRONT && _eff >= 0.3f * L.effort);
   _gapLineYaw = _lineYaw(L, _stepRy);                              // v6: the line to come back to (path / leg direction)
   // v6: something within 3 cm beside the front half of the 25 cm body (a corner about to touch) -> stop at once,
   // the backward curve swings the nose away from it (sim: rover 7 curves too wide to steer clear in time)
-  if (curveAvoid && !((rampLegs >> _i) & 1u)) {
+  if (!((rampLegs >> _i) & 1u)) {
     float near = 9.0f;
     const float hw = lidarSideCm / 100.0f;
     for (uint8_t k = 0; k < Sensors::kLidarPoints; k++) {
@@ -2241,278 +1515,6 @@ bool RouteFollow::_obsDetect(const Sensors& s, const Leg& L, uint32_t now, float
   Serial.printf("[route] obstacle ahead: US %d cm, LiDAR %.0f cm -> stop (%.0f cm rule)\n", u, lid, obsStopCm);
   return true;
 }
-
-// AVOID with simpleAvoid (v5b): 20 stop/choose, 21 turn out, 22 out (diagonal), 23 arc in, 24 pass, 25 return, 29 hold
-void RouteFollow::_avoidSimple(const Sensors& s, const Leg& L, float ry, uint32_t now) {
-  if (_avPhase < 19) { _avPhase = 20; _stateMs = now; }
-  for (uint8_t k = 0; k < Sensors::kLidarPoints; k++) _scan[k] = s.lidarCm(k);
-  if (_usReset) { _obsUsReset(s); _usReset = false; } else _obsUsUpdate(s);   // fresh filter for each detour
-  if (_avPhase >= 21) {                                            // dead-reckoned offset from the line (m, + = left)
-    const float de = (_odo - _avEffPrev) * lmkMPerEff;
-    const float rel = _wrap(ry - _avBase + (de > 0 ? crabDeg : 0.0f)) * DEG_TO_RAD;   // 19.11.: + crab (track off the nose)
-    _avEffPrev = _odo;
-    _avLat += de * sinf(rel);
-    _avS += de * cosf(rel);
-    if (now - _obsT0 > obsMaxMs) { pause("detour too long - help me, then Resume"); return; }
-  }
-  bool agree = false;
-  // 19.11.: passing / going back beside the obstacle ON PURPOSE (narrow gap): "ahead" = the body + 4 cm, not the
-  // 0.20 m strip (sim: the box edge 2 cm inside the strip -> out again, three times, then a pause)
-  const bool beside = _avPhase == 24 || _avPhase == 25;
-  const float f = _obsFrontCmNow(s, &agree, beside ? lidarSideCm / 100.0f + 0.04f : 0.0f);
-  _obsFront = f;
-  const float trig = obsStopCm + obsLeadCm;
-  const int8_t os = (int8_t)-_avDir;                               // side of the obstacle (+1 left)
-  const float v = fminf(_speed, obsSlowV);
-  const float hw = lidarSideCm / 100.0f, keepM = _keepCm / 100.0f;
-  const float crabFix = _outV > 0.1f ? -crabDeg : 0.0f;            // 19.11.: rolling forward the track is crabDeg off the nose   // 19.11.: the gap chosen (corridor mode)
-  const float rel = _wrap(ry - _avBase);                           // + = rover points left of the line direction
-  // offset from the line: the path localiser when it has the path, else dead reckoning (+ = to the detour side)
-  const float off = _avDir * (pathLocked() ? _lp.crossTrack() : _avLat);
-
-  // ---- 29 HOLD: something ahead during the detour
-  if (_avPhase == 29) {
-    _l = _r = 0;
-    if (f > trig + 15.0f) { _avPhase = _obsRet; _stateMs = now; strlcpy(_msg, "detour - free again", sizeof(_msg)); return; }
-    if (now - _obsHoldMs > obsBlockedWaitMs) pause("detour blocked - help me, then Resume");
-    return;
-  }
-  auto hold = [&]() {
-    _obsRet = _avPhase; _avPhase = 29; _obsHoldMs = now; _l = _r = 0;
-    snprintf(_msg, sizeof(_msg), "detour: %.0f cm ahead - waiting", f);
-  };
-
-  // ---- 19 MAKE ROOM (curve-only rovers, 19.11.): reverse STRAIGHT (both wheels backward - no turn on the spot)
-  // until the obstacle face is obsRoomM away, obsRoomBackM reversed, the rear is not free or 6 s. A K-turn right at
-  // the obstacle has no forward room and only 0.6 m of backward allowance (sim: "K-turn - no room" for 45 s).
-  if (_avPhase == 19) {
-    const float face = _corridor(s, 0, obsHalfWM, 2.0f);
-    const float back = (_obsRevOdo - _odo) * lmkMPerEff;
-    if (face >= obsRoomM || back >= _obsRevM || !_rearFree(s) || now - _stateMs > 6000) {
-      _l = _r = 0;
-      if (fabsf(_outV) > 0.02f) return;                            // stand first (soft ramp), then go on
-      Serial.printf("[route] detour: reversed %.2f m for room (face %.2f m)\n", back, face);
-      _avPhase = _obsRevRet; _stateMs = now - (_obsRevRet == 20 ? obsWaitMs : 0);
-      return;
-    }
-    _l = _r = -backupCmd;
-    snprintf(_msg, sizeof(_msg), "detour: reversing for room (%.0f cm)", face * 100.0f);
-    return;
-  }
-  auto reverseFor = [&](uint8_t ret, float m) {
-    _obsRevRet = ret; _obsRevM = m; _obsRevOdo = _odo; _avPhase = 19; _stateMs = now; _l = _r = 0; _obsStallMs = 0;
-  };
-
-  // ---- 20 STOP: stand, wait for people, choose side + angle
-  if (_avPhase == 20) {
-    _l = _r = 0;
-    if (fabsf(_outV) > 0.02f) { _stateMs = now; return; }         // still rolling: the wait starts when it stands
-    if (!_obsForce && f > trig + 15.0f) { _state = DRIVE; _lowN = 0; strlcpy(_msg, "way free again", sizeof(_msg)); return; }
-    if (now - _stateMs < obsWaitMs) { snprintf(_msg, sizeof(_msg), "obstacle %.0f cm - waiting", f); return; }
-    // curve-only: room for the K-turn first (and a flatter angle: the face is further away)
-    if (curveOnly && !_obsRoomDone && _rearFree(s) && _corridor(s, 0, obsHalfWM, 2.0f) < obsRoomM) {
-      _obsRoomDone = true; _obsForce = true;   // after reversing it is further away, not gone: no 'way free again'
-      reverseFor(20, obsRoomBackM); return;
-    }
-    const int8_t dir = _obsChooseSide(s, L);
-    if (dir == 0) {
-      if (_avTries < 1 && _rearFree(s)) {                          // boxed in: back up once and look again
-        _avTries++; _avEff = _eff; _state = BACKUP; _stateMs = now; _climbUntil = 0; _obsResumePh = 0;
-        strlcpy(_msg, "no side free - backing up to look", sizeof(_msg));
-        return;
-      }
-      pause("blocked left and right - help me, Resume");
-      return;
-    }
-    _avDir = dir;
-    _avBase = pathLocked() ? _lineYaw(L, ry) : ry;                 // the line to come back to
-    _avLat = 0; _avS = 0; _avEffPrev = _odo; _obsT0 = now; _obsClrN = 0;
-    _avPhase = 21; _stateMs = now;
-    snprintf(_msg, sizeof(_msg), "obstacle - %.0f deg %s", _avAng, dir > 0 ? "left" : "right");
-    Serial.printf("[route] obstacle %.0f cm: turn %s %.0f deg, shift %.2f m, keep %.0f cm beside it\n", f,
-                  dir > 0 ? "left" : "right", _avAng, _avShift, _keepCm);
-    return;
-  }
-  // ---- 21 TURN OUT (gyro-closed, the normal turn tactics) to the angle chosen from the obstacle's shape
-  if (_avPhase == 21) {
-    const float e = _wrap(_avBase + _avDir * _avAng - ry);
-    if (fabsf(e) < turnDoneDeg && !_pivoting) { _avPhase = 22; _stateMs = now; _obsStallMs = 0; strlcpy(_msg, "detour: out round it", sizeof(_msg)); return; }
-    if (now - _stateMs > obsTurnTimeoutMs) { pause("detour: could not turn - help me, Resume"); return; }
-    _drive(e, _speed, false);
-    return;
-  }
-  // 19.11.: STALL - asking forward but not moving for obsStallMs (the SafetyGuard holds it: it watches a wider / closer
-  // zone than the detour's front check, e.g. a wall corner < 25 cm the LiDAR strip ignores). Sim: 3 min standing.
-  // -> reverse a little and turn out again (steeper), at most obsReplanMax times, then PAUSE.
-  if (_avPhase == 22 || _avPhase == 24 || _avPhase == 25) {
-    // progress = odometry over a window (the stop-start loop asks 0 now and then: a speed test never fires)
-    if (!_obsStallMs) { _obsStallMs = now; _obsStallOdo = _odo; }
-    else if ((_odo - _obsStallOdo) * lmkMPerEff > 0.05f) { _obsStallMs = now; _obsStallOdo = _odo; }
-    if (now - _obsStallMs > obsStallMs) {
-      _obsStallMs = 0;
-      if (_obsReplanN >= obsReplanMax) { pause("detour: held, no progress - help me, Resume"); return; }
-      _obsReplanN++;
-      _avAng = fminf(fmaxf(_avAng, obsMinDeg) + 15.0f, 90.0f); _avPhase = 21; _stateMs = now; _obsClrN = 0;
-      Serial.printf("[route] detour: held %u ms without moving -> back a little, out again at %.0f deg (%u)\n",
-                    (unsigned)obsStallMs, _avAng, _obsReplanN);
-      strlcpy(_msg, "detour: held - out again", sizeof(_msg));
-      if (_rearFree(s)) reverseFor(21, 0.40f);
-      return;
-    }
-  }
-  // ---- 22 OUT: diagonal at _avAng until the LiDAR shows the line direction free for the body + the keep gap
-  if (_avPhase == 22) {
-    if (f <= trig) {                                               // something ahead on the diagonal
-      // 19.11.: which side is it on? OUTER (a wall beyond the detour side, sim leg 1 at 8 m): steeper would drive
-      // into it - the room is used up, turn back to the line direction now if the lane here is free for the body.
-      // INNER (the obstacle's corner): steeper, as before.
-      float bestAl = 9, bestLt = 0;
-      for (uint8_t k = 0; k < Sensors::kLidarPoints; k++) {
-        const uint16_t cm = s.lidarCm(k);
-        if (cm < 15) continue;
-        const float a = (k * 4.0f + 2.0f) * DEG_TO_RAD, rr = cm / 100.0f, al = rr * cosf(a), lt = rr * sinf(a);
-        if (al > 0 && fabsf(lt) < obsHalfWM && al < bestAl) { bestAl = al; bestLt = lt; }   // lt + = right
-      }
-      const bool outer = bestAl < 9 && (_avDir > 0 ? bestLt < 0 : bestLt > 0);
-      if (outer) {
-        const float look = 0.9f;
-        if (_obsLaneFree(s, rel, 0.0f, hw + 0.03f, look) >= look - 0.01f) {   // the body fits here (+3 cm)
-          _obsClrN = 0; _avPhase = 23; _stateMs = now; _arcLat0 = _avLat; _arcAng0 = fabsf(rel);
-          if (_keepCm > obsMinKeepCm) _keepCm = obsMinKeepCm;      // squeezed between obstacle and wall
-          Serial.printf("[route] detour: wall %.0f cm ahead on the outside -> back to the line direction now\n", f);
-          strlcpy(_msg, "detour: wall outside - turning back", sizeof(_msg));
-          return;
-        }
-        Serial.printf("[route] detour: wall %.0f cm ahead on the outside, lane here %.2f m free (base %.1f, rel %.1f, off %.2f) - waiting\n",
-                      f, _obsLaneFree(s, rel, 0.0f, hw + 0.03f, look), _avBase, rel, _avLat);
-        hold(); return;                                            // no room either way: wait, then pause
-      }
-      if (_avAng < 89.0f) {
-        _avAng = fminf(_avAng + 15.0f, 90.0f); _avPhase = 21; _stateMs = now;
-        if (curveOnly && _rearFree(s)) reverseFor(21, 0.30f);    // room for the K-turn first
-        snprintf(_msg, sizeof(_msg), "detour: corner close - %.0f deg", _avAng);
-        Serial.printf("[route] detour: corner %.0f cm ahead -> steeper, %.0f deg\n", f, _avAng);
-        return;
-      }
-      hold(); return;
-    }
-    // the way straight on (line direction): free for body + keep gap -> arc in; free for body + 12 cm and the
-    // offset measured at the stop reached -> arc in as well (the keep then pushes it out a little)
-    // the curve back still drifts out by R (1 - cos angle) and runs R sin(angle) forward (R learned from past
-    // curves): check with the LiDAR the lane the rover will END UP in - body + 35 cm wide, on from there
-    const float ar = fabsf(rel) * DEG_TO_RAD, look = 0.9f + (curveOnly ? 0.3f : _arcR * sinf(ar));
-    // curve-only: the turn back is a K-turn - it ends ~obsKturnLossM nearer the line (sim 19.11.), else a rolling curve
-    const float drift = curveOnly ? -obsKturnLossM : _arcR * (1.0f - cosf(ar)) + 2.0f * 0.25f * obsSlowV * sinf(ar);   // + 2 scans of confirming
-    const float freeKeep = _obsLaneFree(s, rel, _avDir * drift, hw + keepM, look);
-    const float freeMin = _obsLaneFree(s, rel, _avDir * drift, hw + 0.12f, look);
-    if (freeKeep >= look - 0.01f || (freeMin >= look - 0.01f && _avDir * (_avLat + _avDir * drift) >= _avShift)) {
-      if (_obsClrN < 255) _obsClrN++;
-    } else _obsClrN = 0;
-    if (_obsClrN >= 2) {                                           // 2 scans in a row: no single gap in the scan
-      _obsClrN = 0; _avPhase = 23; _stateMs = now; _arcLat0 = _avLat; _arcAng0 = fabsf(rel);
-      strlcpy(_msg, "detour: clear - curving back", sizeof(_msg));
-      Serial.printf("[route] detour: way along the line free (%.2f m off) -> curve back\n", _avLat);
-      return;
-    }
-    if (fabsf(_avLat) > obsMaxShiftM) { pause("obstacle too wide - help me, Resume"); return; }
-    const float sd = _obsSideCmNow(s, os, 0.5f);
-    _obsSide = sd;
-    _drive(_wrap(_avBase + _avDir * _avAng - ry) + crabFix + _obsKeep(sd, os, true), v, true);
-    return;
-  }
-  const bool kTurnPhase = curveOnly && (_avPhase == 23 || _avPhase == 26);   // 19.11.: K-turns check their own room
-  if (f <= trig && !kTurnPhase) {                                  // forward phases: never into something
-    // 19.11.: blocked while passing / going back (often the obstacle itself after the turn back): out again from
-    // here, up to obsReplanMax times - a pause only if that does not help
-    if ((_avPhase == 24 || _avPhase == 25) && _obsReplanN < obsReplanMax) {
-      _obsReplanN++;
-      _avAng = fmaxf(obsMinDeg, 30.0f); _avPhase = 21; _stateMs = now; _obsClrN = 0;
-      Serial.printf("[route] detour: %.0f cm ahead while passing -> out again (%u)\n", f, _obsReplanN);
-      strlcpy(_msg, "detour: blocked - out again", sizeof(_msg));
-      if (curveOnly && _rearFree(s)) reverseFor(21, 0.40f);
-      return;
-    }
-    hold(); return;
-  }
-  // ---- 23 ARC IN: back to the line direction while rolling (no stop, no pivot); too close beside -> straight on
-  if (_avPhase == 23) {
-    const float e = _wrap(_avBase - ry);
-    if (curveOnly) {                                               // 19.11.: K-turn back to the line direction
-      if (fabsf(e) < turnDoneDeg && !_pivoting) {
-        _avPhase = 24; _stateMs = now; _obsStallMs = 0; _obsSeen = false; _obsMissN = 0; _obsClearAt = -1; _obsLeg0 = _avS; _obsClrN = 0;
-        strlcpy(_msg, "detour: passing it", sizeof(_msg)); return;
-      }
-      if (now - _stateMs > obsTurnTimeoutMs) { pause("detour: could not turn - help me, Resume"); return; }
-      _drive(e, _speed, false);
-      return;
-    }
-    if (fabsf(e) < turnDoneDeg) {
-      if (_arcAng0 > 20.0f) {                                      // learn the curve radius (drift / (1 - cos angle))
-        const float rm = _avDir * (_avLat - _arcLat0) / (1.0f - cosf(_arcAng0 * DEG_TO_RAD));
-        _arcR = 0.5f * _arcR + 0.5f * _clamp(rm, 0.2f, 2.0f);
-        Serial.printf("[route] detour: curve drifted %.2f m -> curve radius %.2f m\n", _avDir * (_avLat - _arcLat0), _arcR);
-      }
-      _avPhase = 24; _stateMs = now; _obsStallMs = 0; _obsSeen = false; _obsMissN = 0; _obsClearAt = -1; _obsLeg0 = _avS; _obsClrN = 0;
-      strlcpy(_msg, "detour: passing it", sizeof(_msg)); return; }
-    const float sd = _obsSideCmNow(s, os, 0.5f);
-    _obsSide = sd;
-    float ec = _clamp(e, -obsArcDeg, obsArcDeg);
-    if (sd < _keepCm - 8.0f) ec = _obsKeep(sd, os, true);    // would curve into it: hold the heading, push out
-    _drive(ec, v, true);
-    return;
-  }
-  // ---- 24 PASS: parallel to the line, keep gap to it (LiDAR + filtered ultrasonic) until the LiDAR shows it behind
-  if (_avPhase == 24) {
-    const float sd = _obsSideCmNow(s, os, 0.4f);
-    _obsSide = sd;
-    if (sd < obsSeeCm) _obsSeen = true;
-    // behind = no LiDAR points beside the body (from behind the rear + 15 cm to 0.3 m ahead) within keep + 30 cm,
-    // and the filtered side ultrasonic sees nothing either - 2 scans in a row
-    uint8_t n = 0;
-    _obsLidarSide(s, os, -(lidarRearCm / 100.0f + 0.15f), 0.30f, hw + keepM + 0.30f, &n);
-    const bool beside = n >= 2 || _usSide[os > 0 ? 0 : 1] < obsSeeCm;
-    if (beside) _obsClrN = 0; else if (_obsClrN < 255) _obsClrN++;
-    const float moved = _avS - _obsLeg0;
-    if ((_obsClrN >= 2 && moved > 0.15f) || (!_obsSeen && moved > obsSeeWithinM)) {
-      // return angle: obsBackDeg if the LiDAR shows that diagonal free, else 30 deg, else pass on a little more
-      const float len = fabsf(off) / sinf(obsBackDeg * DEG_TO_RAD) + 0.3f;
-      if (_corridor(s, rel + _avDir * obsBackDeg, hw + 0.05f, len) >= len - 0.01f) _avRet = obsBackDeg;
-      else if (_corridor(s, rel + _avDir * 30.0f, hw + 0.05f, fabsf(off) / 0.5f + 0.3f) >= fabsf(off) / 0.5f + 0.29f) _avRet = 30.0f;
-      else { _drive(_wrap(_avBase - ry) + crabFix + _obsKeep(sd, os, false), v, true); return; }
-      _avPhase = curveOnly ? 26 : 25; _avBackS = _avS; _stateMs = now;
-      strlcpy(_msg, "obstacle passed - back to the path", sizeof(_msg));
-      Serial.printf("[route] obstacle passed (%.2f m off the line) -> back at %.0f deg\n", off, _avRet);
-      return;
-    }
-    _drive(_wrap(_avBase - ry) + crabFix + _obsKeep(sd, os, false), v, true);
-    return;
-  }
-  // ---- 26 TURN IN (curve-only, 19.11.): K-turn to the return heading, then 25 drives straight to the line
-  if (_avPhase == 26) {
-    const float e = _wrap(_avBase - _avDir * _avRet - ry);
-    if (fabsf(e) < turnDoneDeg && !_pivoting) { _avPhase = 25; _stateMs = now; _obsStallMs = 0; return; }
-    if (off <= 0.06f) { _avPhase = 25; _stateMs = now; _obsStallMs = 0; return; }   // the turn pieces already brought it back
-    if (now - _stateMs > obsTurnTimeoutMs) { pause("detour: could not turn - help me, Resume"); return; }
-    _drive(e, _speed, false);
-    return;
-  }
-  // ---- 25 RETURN: curve towards the line, flattening out as the offset goes, so it arrives lined up
-  const float sd = _obsSideCmNow(s, os, 0.3f);
-  _obsSide = sd;
-  if ((off <= 0.06f && (curveOnly || fabsf(_wrap(_avBase - ry)) < 12.0f)) || off <= -0.05f || _avS - _avBackS > 2.0f * obsMaxShiftM + 1.0f) {
-    _state = DRIVE; _passEff = _eff; _peInit = false; _lowN = 0; _avTries = 0;
-    strlcpy(_msg, "obstacle passed - on the path again", sizeof(_msg));
-    Serial.printf("[route] detour done (%.1f m along, %.2f m off)\n", _avS, off);
-    return;
-  }
-  if (curveOnly) {                                                 // straight on the return heading; DRIVE lines it up
-    _drive(_wrap(_avBase - _avDir * _avRet - ry) + crabFix + _obsKeep(sd, os, true), v, true);
-    return;
-  }
-  const float tgt = _avBase - _avDir * _avRet * _clamp(off / 0.30f, 0.0f, 1.0f);
-  _drive(_clamp(_wrap(tgt - ry), -obsArcDeg, obsArcDeg) + _obsKeep(sd, os, true), v, true);
-}
-
 
 // ---- v6 (19.11., Vinay): CURVED AVOIDANCE for the 25 cm box, curve-only - see RouteFollow.h "CURVED AVOIDANCE" ------
 
@@ -2734,7 +1736,7 @@ void RouteFollow::_gapSteer(float& e, float& v) {
   }
 }
 
-// AVOID with curveAvoid: 40 stop + wait + choose, 41 backward curve, 42 stand -> DRIVE (the curve takes over)
+// AVOID (curved avoidance): 40 stop + wait + choose, 41 backward curve, 42 stand -> DRIVE (the curve takes over)
 void RouteFollow::_avoidCurve(const Sensors& s, const Leg& L, float ry, uint32_t now) {
   (void)ry;
   for (uint8_t k = 0; k < Sensors::kLidarPoints; k++) _scan[k] = s.lidarCm(k);

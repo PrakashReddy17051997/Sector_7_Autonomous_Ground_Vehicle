@@ -89,12 +89,8 @@ public:
 
   // ---- tuning ----
   // heading controller (_control, every loop pass)
-  float corrDeg = 8.0f;       // heading error above this -> gyro-closed pivot (after minRollMs rolling)
   float pivotDeg = 25.0f;     // above this: pivot at once
-  uint32_t minRollMs = 600;   // roll at least this long between two corrections (no pivot dithering)
-  float driftLeadS = 0.6f;    // aim this many seconds of the rover's own drift beyond the target
   float startTolDeg = 15.0f;  // WALL leg start: rover must be parallel to the wall within this
-  float hardStopM = 0.45f;    // something this close ahead: always stop / avoid (static filter or not)
   // RAMP legs (bit i = leg i+1): the flat LiDAR beam hits the rising ramp surface and sees a "wall"
   // (log_013: 36 LiDAR-front safety stops on the ramp while you drove it by hand). On these legs the
   // LiDAR obstacle handling and hard stop are OFF, and cas_box.ino switches the SafetyGuard LiDAR
@@ -151,7 +147,6 @@ public:
   uint32_t imuCurveLegs = (1u << 6) | (1u << 7);   // legs 7 (ramp end -> before the pole) and 8 (arc to the K corner)
   float curveLeadM = 0.2f, curveMinScore = 0.6f;   // lead small: distance from effort may run ahead (slip)
   bool onCurveLeg() const { return active() && ((imuCurveLegs >> _i) & 1u); }
-  uint32_t turnTimeoutMs = 12000;  // TURN between legs: after this long drive the leg anyway (no hang)
   float noTurnAfterTimeoutEff = 1.5f;  // 06.11. (log_029 deadlock): after a turn time-out drive at least this
                                        // far before the path may ask for a turn on the spot again
   // 06.11. (log_029 leg 2: weak LiDAR match in the open area, score 0.3-0.5, the path pursuit turned the
@@ -199,15 +194,8 @@ public:
   float _pathErrRad() const;
   const LocalLocalizer& local() const { return _lp; }
   float wallJumpDeg = 8.0f;   // wall reading this far off the median of the last 5: dropped
-  float deadbandDeg = 4.0f;   // (arcs only) no correction inside +-4 deg
   float turnDoneDeg = 9.0f;   // TURN / avoid turns count as done inside this (> corrDeg)
-  float kP = 0.004f;          // wheel difference per deg of error (10 deg -> 0.04)
-  float kI = 0.002f;          // (arcs only) per deg*s
-  float arcMax = 0.0f;        // 0 = no arcs: a wheel difference does not turn this rover (log_014)
   // tap and settle pivots (log_015/016: answer 0.25-0.5 s late, ~30 deg per short tap)
-  float tapGain0 = 100.0f;    // deg turned per second of tap, start value (learned per run: tapGain())
-  float tapAim = 0.8f;        // ask a tap for this share of the error (undershoot, never overshoot)
-  uint32_t tapMinMs = 40, tapMaxMs = 300;   // tap length limits (a big turn = several taps)
   float boostMax = 0.05f, boostStep = 0.01f;   // no progress while rolling: + this per 0.25 s, up to max (median rule, open areas)
   // 10.12. HELD (Arjun 27C stuck kick idea, our own code): rolling forward, but the nearest LiDAR range straight ahead
   // (+-8 deg, 0.25-5 m) and straight behind (if seen) changed < heldTolCm over 1.5 s and the yaw < heldYawDeg -> HELD.
@@ -221,8 +209,6 @@ public:
   float kickMax = 0.25f, kickStep = 0.025f, kickFrontM = 0.60f;   // 0.60: log_097 227-243 s fired 0.45-0.8 m before a wall
   int kickUsCm = 25;
   bool held() const { return _held; }
-  uint32_t settleMs = 600;    // after a tap: wait this long (and until < 12 deg/s) before deciding again
-  float rollBackCmd = 0.2f;   // rolling backwards (obstacle ahead)
   float lookAheadM = 1.5f;    // wall legs: aim at the set distance this far ahead
   float maxApproachDeg = 15.0f;
   float wallTolDeg = 20.0f;   // a wall line counts only if it runs within this of the leg direction
@@ -255,7 +241,6 @@ public:
   float maxEffortFrac = 1.6f; // only with autoAdvance = false: more effort (+4) -> PAUSE
   uint8_t maxBackups = 5;     // stuck: back up and retry this often in one leg, then PAUSE
   float zoneWarnM = 15.0f;
-  float pivotCmd = 0.35f;     // soft pivot (05.11.: Kethan's 90-degree turns at 0.35; was 0.5 taps)
   // rolling heading hold (05.11., Kethan's steerForward - it drove log_025 straight, hold error < 2.3 deg)
   float hKp = 0.045f;         // wheel difference per deg of error
   float hKd = 0.0015f;        // per deg/s of yaw rate (damping)
@@ -267,11 +252,8 @@ public:
   float backupCmd = 0.20f;    // stuck: back up at this (was 0.3)
   float stuckMinOut = 0.15f;  // stuck check only counts while the REAL wheel output is at least this
   float stuckMinTurn = 0.20f; // ... or while pivoting with at least this REAL turn output (06.11.)
-  float pivotBoostMax = 0.15f, pivotBoostRate = 0.05f;   // pivot not turning: + 0.05/s up to + 0.15 = 0.50 (06.11.;
                               // log_028: 0.45 did not turn it at the ramp foot, the teacher turned there at 0.50)
-  uint32_t swingAfterMs = 4500;   // pivot at full boost and still not turning -> SWING turn: inner wheels stop,
                                   // outer wheels drive (log_028 ramp foot: pivot on the spot did not turn at all)
-  float usStopCm = 50;        // front ULTRASONIC this close in 2 scans in a row -> obstacle handling (06.11.; 19.11.: 50, was 20)
   uint8_t stuckWindows = 4;   // 10.12.: 4 (8 s) - the progressive push needs ~4.5 s to reach +0.25 first
   uint8_t boostAfterSteps = 8;  // no progress for 2 s while rolling -> gentle push (was 0.75 s)
   // arcMax = 0 -> no arcs at all: pivots only (if the field test shows arcs stall this rover)
@@ -295,8 +277,6 @@ public:
   float driveSeconds() const { return _driveS; }
   float trimLearnSeconds() const { return _trimS; }   // 19.11.: seconds the trim was learned (since boot)
   // TURN TACTICS (v3, 11.11. after log_030 - see RouteFollow.cpp): pivot full power, swing, shift, arc in a cycle
-  bool turnTactics = true;            // false = the old soft pivot 0.35 -> 0.50 + swing
-  float turnCmd = 0.50f;              // wheel command of swing / arc, and of the pivot when 0.35 does not turn it
   float kethanCmd = 0.35f;            // pivot first at Kethan's 0.35 (ramped 0 -> 0.35 in 1 s)
   // ROLLING START (12.11., logs 030-033 of rover 7): a pivot started FROM STANDSTILL turned >= 10 deg in 2 s in 8 of
   // 117 cases (7 %), started WHILE ROLLING in 21 of 41 (51 %) - e.g. log_033 738.9 s: rolling back at 0.3, pad pivot
@@ -312,22 +292,14 @@ public:
   // reached. Each piece ends after kSegM, kSegMs or when the LiDAR / ultrasonics see no room in that direction; the
   // pieces alternate so the rover stays near where it started (net forward / backward limits as for the shifts).
   // Used for the start turn, every corner pivot and the obstacle detour turns. kTurn = false: the old tactics.
-  bool kTurn = true;
   // 18.11. (course rule 17.11., gearbox protection): NO turning on the spot - every direction change is a curve while
   // driving. curveOnly = true: a turn that needs more than the rolling PD goes straight to the K-turn curves (both
   // wheels the same direction); pivot / swing / roll+pivot / shift are never used.
-  bool curveOnly = true;
   float kOuter = 0.50f;               // outer wheel (the fast one), forward or backward
   float kInner = 0.05f;               // inner wheel, same direction (>= 0: never opposite = never a pivot)
   float kSegM = 0.40f;                // one piece at most this far (odometry, 1 m/s per unit)
   uint32_t kSegMs = 5000;             // ... or this long
-  bool rollStart = true;
-  float rollCmd = 0.30f;              // rolling speed before the pivot
-  float rollMaxM = 0.50f;             // roll at most this far per try (it pivots as soon as it moves at rollGoV)
-  float rollGoV = 0.28f;              // ... or once the real wheel speed reaches this
-  uint16_t rollCarryMs = 0;   // 13.11.: 0 = pivot asked at once, the MotorShaper fades the speed (= log_037 M15)
   // was 1200:        // the pivot keeps the rolling speed in its command, fading to 0 over this
-  float _rollV = 0;                   // signed rolling speed carried into the pivot (0 = pivot from rest)
   float climbPow = 0.50f;   // 10.12.: 0.40 -> 0.50 (wheel limit)
   uint32_t climbMs = 3000;            // (the 2 s S-curve speed ramp needs ~2 s to reach climbPow)
   uint32_t turnTacticTimeoutMs = 60000;   // a turn may take this long before it gives up (start: PAUSE)
@@ -339,65 +311,20 @@ public:
   uint32_t startTurnTimeoutMs = 150000;   // start turn: give up (PAUSE, turn by hand) after this (log_031: ~5 deg per shift)
   // a locked path localizer must agree that the leg is (nearly) done: s >= lpEndAgreeFrac * sEnd - 0.5 m (log_031)
   float lpEndAgreeFrac = 0.85f;         // start alignment: turn steps (<= 90 deg each) + LiDAR re-checks
-  bool tacticActive() const { return active() && _pivoting && turnTactics; }   // -> fast turn ramp in MotorShaper
+  bool tacticActive() const { return active() && _pivoting; }   // -> fast turn ramp in MotorShaper
   bool wheelRamp() const { return (tacticActive() && _tk == TK_KTURN) || (_state == AVOID && _avPhase == 41); }   // v6: backward curve too   // -> MotorShaper ramps each WHEEL (keeps the curve)
   const char* tacticMsg() const { return _tacMsg; }
-  // ---- v4 (11.11., tools/v4_test/obstacle_sim on the real route code) ------------------------------
-  // SMART OBSTACLES. v3 saw a NEW thing on the locked path only inside hardStopM (0.45 m) and then braked with the
-  // 2 s S-curve -> it rolled into it (sim: 3 of 3 boxes hit). Now:
-  //   - new things (not in the leg map) count from avoidPlanM (1.5 m) ahead; the stop for them is FIRM (firmStop()
-  //     -> MotorShaper 0.6 s); mapped walls keep the old rules (lpStopM / hardStopM / END_FRONT)
-  //   - standing, the obstacle is watched: it MOVES (person, bike: > avMoveM in staticMs) -> wait as before (avoid
-  //     after 3 s at the latest); it STANDS still for staticMs -> detour at once
-  //   - detour: the obstacle's width from the scan (neighbouring points < 0.3 m apart), side with the smaller
-  //     shift whose 45 deg diagonal and side ultrasonic are free (never right on noRight legs), OUT at 45 deg until
-  //     beside it + avClearM, PASS parallel until it is behind, then BACK to the line (path mode: the pursuit
-  //     takes the rover back; otherwise 45 deg back until the dead-reckoned offset is gone)
-  //   smartAvoid = false: the v3 handling (wait 3 s, sidestep to the closest free direction).
-  bool smartAvoid = true;
-  float avoidPlanM = 1.5f;        // new things closer than this in the corridor (2 x 0.35 m): obstacle
-  float avClearM = 0.45f;         // rover centre passes this far from the obstacle edge (half width 0.15 + 0.3)
-  float avMinClearM = 0.30f;      // ... at least this far when the diagonal runs out of room (wall beside)
-  float avMaxShiftM = 1.2f;       // never further off the line than this (open edges: noRight legs, raised path)
-  float avMaxWidthM = 1.5f;       // wider: a wall across -> no detour (wait / pause as before)
-  float avAngleDeg = 30.0f;          // 12.11.: was 45 - the K-turn back to parallel drifts ~0.2 m towards the
-                                      // obstacle; 30 deg needs less turning (sim: box on the path passes, 45 hit it); OUT / BACK direction vs the line
-  float avMoveM = 0.10f;          // obstacle moved more than this between scans while we stand: it is moving
-  uint32_t staticMs = 750;        // ... not moved for this long: static -> detour now
-  float avMinScore = 0.6f;        // early (1.5 m) detection only with a LiDAR match at least this good
+  // ---- OBSTACLES (10.12. cleanup: only the v6 curved avoidance below is left; the v3 sidestep, v4 smart detour,
+  // v4b smooth reroute and v5 stop-and-turn detour are removed - see git history before 10.12.)
   bool firmStop() const { return active() && _state == AVOID && (_avPhase < 10 || _avPhase >= 20); }   // v5: + the simple detour   // 18.11.: emergency only (obstacle stop), back-up ramps softly   // -> MotorShaper.firm
 
-  // ---- v5 VINAY (16.11.): SIMPLE SENSOR DETOUR - LiDAR + ultrasonics, 35 cm rule ----------------------------------
-  // Replaces the v4 smart detour / smooth reroute while simpleAvoid = true (cas_box: SIMPLE_AVOID). Problem it fixes:
-  // the v4 detour needed a free 30-45 deg diagonal, did not find one close to the obstacle, backed up ~0.5 m, failed
-  // again and PAUSED ("moves slightly back and stops"); the SafetyGuard hold in DRIVE also only backed up.
+  // ---- obstacle DETECTION (v5, Vinay 16.11.) ----------------------------------------------------------------------
   //   DETECT  front distance = min(front ultrasonic, LiDAR rover-wide corridor - lidarNoseCm). Below obsSlowCm the
   //           speed is capped at obsSlowV; at obsStopCm + obsLeadCm (both sensors agree: 1 scan, one sensor: 2 scans)
   //           -> FIRM stop, the rover stands ~obsStopCm (35 cm) from the obstacle. Walls of the taught map (path
   //           locked, nothing NEW ahead) keep the old rules (END_FRONT leg end, lpStopM) - corners are not obstacles.
-  //   20 STOP     stand, wait obsWaitMs (a person walks on -> drive on)
-  //               v5b: look at the obstacle with the LiDAR (front face distance, left / right edges) and work out
-  //               per side: the sideways shift (edge + half body + 35 cm) and the turn ANGLE that clears the near
-  //               corner, atan(edge + half body + obsCornerM, face distance), obsMinDeg..obsMaxDeg - so a thin pole
-  //               gets ~30 deg, a 0.5 m box ~45 deg, a wide one ~60 deg. The LiDAR must show that diagonal free,
-  //               else 15 deg steeper (up to 90). Side: the smaller shift, then the flatter angle, then more room;
-  //               never right on noRight legs. No way: back up once and look again, then PAUSE.
-  //   21 TURN     turn to that angle (gyro, the normal turn tactics)
-  //   22 OUT      diagonal at that angle. Corner comes within the stop distance -> 15 deg steeper (back to 21).
-  //               Done when the LiDAR shows the line direction free for body + 35 cm (2 scans), or for body
-  //               + 12 cm with the planned shift reached
-  //   23 ARC IN   curve back to the line direction while rolling (no stop / pivot); too close -> straight on.
-  //               It starts early by the outward drift of the curve, R (1 - cos angle); R is learned per curve
-  //   24 PASS     parallel, keep 35 cm: side distance = LiDAR beside the rover + side ultrasonic (median of 3,
-  //               single wrong echoes dropped). Passed = the LiDAR sees nothing beside the body from behind the
-  //               rear to 0.3 m ahead (2 scans) and the filtered ultrasonic agrees
-  //   25 RETURN   curve to the line at obsBackDeg (45, 30 if the LiDAR shows 45 blocked), flattening out as
-  //               the offset goes (path localiser cross-track, else dead reckoning) -> DRIVE lined up
-  //   29 HOLD     something ahead during the detour (< obsStopCm + obsLeadCm): stand; free again -> go on,
-  //               still blocked after obsBlockedWaitMs -> PAUSE
-  bool simpleAvoid = true;
   // ---- v6 (19.11., Vinay): CURVED AVOIDANCE for the 25 cm box rover, curve-only (no turn on the spot, no K-turn) ----
-  // Replaces the stop-and-turn detour (phases 19-29) while curveAvoid = true. Every LiDAR scan in DRIVE:
+  // Every LiDAR scan in DRIVE:
   //   lanes   headings around the route direction (+-gapMaxDevDeg, 4 deg steps) are scored by how far a strip as
   //           wide as the BODY is free: first body + obsSideKeepCm (35 cm gap, open ground), else body + gapMarginM
   //           (corridors / narrow gaps: building walls alongside never block a strip only as wide as the body)
@@ -409,7 +336,6 @@ public:
   //   close   something inside obsStopCm (35 cm) in the body strip anyway (it stepped in late): soft stop, wait
   //           obsWaitMs (people), then a BACKWARD CURVE (both wheels backward, the nose swings to the free side)
   //           until a free heading is reachable by a forward curve, then curve past (phases 40-42)
-  bool curveAvoid = true;
   float gapMarginM = 0.05f;       // narrowest pass: body + this on each side
   float gapLookM = 3.5f;          // LiDAR look-ahead of the lanes
   float gapNeedM = 3.0f;          // a heading counts as free when its strip is free this far (from the LiDAR):
@@ -465,52 +391,14 @@ public:
   float wallKeepM = 0.12f, wallKeepGain = 80.0f, wallKeepMaxDeg = 12.0f;   // sim leg 6: 0.25 m bent it off near the ramp columns
   float obsSlowV = 0.20f;         // ... to this (and the detour speed). Rover 7 moves at >= 0.15
   float obsSideKeepCm = 35;       // side gap held by the side ultrasonic while going round
-  float obsSeeCm = 75;            // side reading below this = obstacle beside the rover
-  float obsSideNeedM = 0.70f;     // a side counts as free with this much room (LiDAR 90 deg corridor + side US)
   float obsHalfWM = 0.175f;       // v6: 25 cm box -> body 0.125 + 5 cm (was 0.20 for rover 7's 0.26 m)        // half width of the corridor checked ahead / to the side (rover 0.13 + 7 cm)
-  float obsMinDeg = 30, obsMaxDeg = 75;   // v5b: turn-out angle limits (from the obstacle's shape, 90 only if needed)
-  float obsBackDeg = 45;          // angle back to the line (30 if the LiDAR shows 45 blocked)
-  float obsCornerM = 0.20f;       // the diagonal passes the near corner with this much room (gives ~35 cm body gap)
-  float obsArcDeg = 20;           // heading error per step while curving (below pivotDeg: rolls, does not pivot)
-  float obsSeeWithinM = 1.5f;     // never seen beside after this far: count it as passed
-  float obsMaxShiftM = 1.8f;      // wider than this sideways: PAUSE (wall across the way)
-  float obsKeepKp = 0.5f, obsKeepMaxDeg = 15;   // side keeping: deg per cm off obsSideKeepCm, limit
-  uint32_t obsWaitMs = 1500, obsBlockedWaitMs = 4000, obsTurnTimeoutMs = 45000, obsMaxMs = 240000;   // 19.11.: K-turns are slow
-  float obsRoomM = 0.90f, obsRoomBackM = 0.60f;   // 19.11. curve-only: reverse straight until the face is this far (at most)
-  float obsKturnLossM = 0.10f;      // 19.11.: a K-turn back to the line direction ends this much nearer the line
-  uint8_t obsReplanMax = 2;         // 19.11.: blocked while passing -> turn out again this often before a pause
-  float obsMinKeepCm = 15;          // 19.11. corridor mode: smallest side gap tried when 35 cm does not fit
+  uint32_t obsWaitMs = 1500;   // 19.11.: K-turns are slow
   float obsSingleM = 0.50f;         // 19.11.: closer than this a single LiDAR point counts as an obstacle ahead
-  uint32_t obsStallMs = 3000;       // 19.11.: asking forward but not moving this long -> back a little, out again
-  float obsLaneLookM = 1.0f;        // 19.11.: the lane beside the obstacle must be free this far past its face
   float lidarNoseCm = 12.5f;         // LiDAR centre -> rover front (cm). MEASURE on the rover (cas_box: LIDAR_NOSE_CM)
   float lidarSideCm = 12.5f;         // LiDAR centre -> rover side (cm). MEASURE on the rover (cas_box: LIDAR_SIDE_CM)
   float lidarRearCm = 12.5f;         // LiDAR centre -> rear bumper (cm). MEASURE on the rover (cas_box: LIDAR_REAR_CM)
   float obsFrontCm() const { return _obsFront; }   // last fused front distance (page)
-  float obsSideCm() const { return _obsSide; }     // last side distance used for keeping (page, 999 = none)
-  // SMOOTH REROUTE (v4b, 11.11.): a static thing seen EARLY (new points up to rrLookM ahead on the locked path,
-  // 2 scans) is passed on a planned smooth curve without stopping:
-  //   lateral offset y(s) along the line (dead-reckoned frame of the moment it was seen):
-  //     ramp out   y = y0 + (G - y0) * u^2 (3 - 2u),  u = (s - s0) / Lr      (smoothstep: no kink, no turn on the spot)
-  //     hold       y = G                                until the obstacle is 0.6 m behind and nothing is beside
-  //     ramp back  y = G * (1 - u^2 (3 - 2u))           back onto the line, then the normal leg rules
-  //   G = obstacle edge + avClearM (+ LiDAR bin) on the side with the smaller shift; the ramp is as long as the
-  //   rover's rolling turn rate needs: max curvature of the smoothstep = 6 |G| / Lr^2 <= w / v
-  //     -> Lr = sqrt(6 |G| v / w)    (|G| 0.7 m, v 0.20 m/s, w 6 deg/s -> 2.8 m)
-  //   The whole curve is checked against EVERY LiDAR point (rover 0.4 x 0.26 m swept along it, rrClearM from the
-  //   centre line), at the plan and again on every scan; blocked later -> firm stop and the 45 deg detour above.
-  //   The rover follows the curve by pure pursuit (rrLd ahead) at rrSpeed, wheel difference up to rrCorrMax.
-  //   Not enough room before the obstacle (seen too late) -> the stop + 45 deg detour above.
-  bool smoothReroute = true;
-  float rrLookM = 3.5f;           // look this far ahead for new things
-  float rrSpeed = 0.20f;          // speed on the curve (slower = tighter curve for the same turn rate)
-  float rrTurnDegS = 6.0f;        // the curve never needs more than this turn rate while rolling (rover: ~6-8 deg/s)
-  float rrMinRampM = 1.5f, rrMaxRampM = 4.0f;
-  float rrClearM = 0.30f;         // swept rover centre line >= this from every LiDAR point (body half width 0.13)
-  float rrCorrMax = 0.20f;        // wheel-difference limit on the curve (rolling hold: corrMax 0.10)
-  float rrLd = 0.8f;              // pure-pursuit look-ahead on the curve
-  float rrMaxWidthM = 0.8f;       // wider obstacles: the stop + 45 deg detour (sim: walls beside are handled better)
-  // a curve needs the obstacle >= 0.7 * ramp + 0.5 m ahead (the rover lags the curve); seen later: stop + 45 deg detour
+  float rrCorrMax = 0.20f;        // wheel-difference limit while curving round an obstacle (rolling hold: corrMax 0.10)
   bool rerouting() const { return (_state == AVOID && _avPhase >= 10) || _gapDeviating; }   // v6: avoiding curve -> bigger wheel difference
   uint8_t avoidPhase() const { return _state == AVOID ? _avPhase : 0; }   // 1-3 detour, 10-12 smooth reroute, 20-29 v5
 
@@ -591,7 +479,6 @@ private:
   float _hc = 0;                      // rolling heading correction (half wheel difference, + = left)
   float _outV = 0;                    // forward output that really went to the rover (feedOutput)
   float _outW = 0;                    // turn output that really went to the rover (feedOutput)
-  float _pivBoost = 0;                // extra pivot command while the pivot does not turn the rover
   uint32_t _slopeMs = 0;              // last time the pitch was off the start level (ramp mode)
   float _Ld = 1.0f, _ey = 0, _xteI = 0, _peF = 0;   // look-ahead (m), cross-track (m, + = left), integral (deg), filtered pursuit error
   bool _peInit = false;
@@ -616,17 +503,12 @@ private:
   float _curveDist() const;
   float _noTurnEff = -99;             // effort at the last turn time-out
   float _tgtYaw = 0, _tgtV = 0, _yawDesF = 0, _rate = 0, _prevYaw = 0;
-  uint32_t _ctrlMs = 0, _pivotMs = 0, _unstallUntil = 0, _arcMs = 0;
+  uint32_t _ctrlMs = 0;
   bool _yawDesInit = false;
   float _drift = 0;                   // rover's own turn rate while rolling straight (deg/s, + = left)
   uint32_t _pivotEndMs = 0;
-  int8_t _pivotDir = 1;
-  uint8_t _tapPh = 0;                 // 0 idle, 1 tap running, 2 settling
   int8_t _tapDir = 1;
-  uint32_t _tapUntil = 0, _tapEndMs = 0;
-  float _tapYaw0 = 0, _tapReq = 0, _tapGain = 100.0f;
 public:
-  float tapGain() const { return _tapGain; }
   // which block set the wheels last (debug / log): the heading controller rolling straight, a turn tap,
   // the settle wait after a tap, standing (turn without forward), or the route step itself (obstacle
   // wait, back up, pause)
@@ -668,40 +550,12 @@ private:
   uint32_t _lpOkMs = 0;
   float _fr[4] = {9, 9, 9, 9}; uint8_t _frN = 0, _frI = 0;
   // obstacle handling
-  uint8_t _avPhase = 0, _avTries = 0; float _avTarget = 0, _avEff = 0, _passEff = -99;
-  // v4 smart obstacle handling
-  bool _avMid = false;               // re-planning in the middle of a detour (keep line + offset)
-  float _avGoal = 0, _avGoalMin = 0;
-  int8_t _avDir = 1;                  // +1 left, -1 right
-  float _avBase = 0, _avShift = 0, _avAlong = 0, _avLat = 0, _avS = 0, _avEffPrev = 0;   // line yaw (deg); shift, obstacle along, offset (+ left), progress (m)
-  float _avObA = 99, _avObL = 0, _avBackS = 0;   // obstacle (front, centre m) at the last scan; progress at BACK start
-  uint32_t _avStillMs = 0;
-  bool _avPlan(const Sensors& s, const Leg& L, float& shift, int8_t& dir, float& along);
-  bool _avCluster(const Sensors& s, float& front, float& lo, float& hi) const;
-  // v4b smooth reroute
-  struct Curve { float s0, y0, g, l, sb, l2; };   // see SMOOTH REROUTE; sb < 0 = still holding
-  Curve _rc = {0, 0, 0, 1, -1, 1};
-  uint8_t _rrN = 0;
-  static float _curveY(const Curve& c, float sx);
-  bool _rrFree(const Sensors& s, const Curve& c, float rel, float sFrom, float sTo, float clear) const;
-  bool _rrTry(const Sensors& s, const Leg& L, float ry, float front, float latL, uint32_t now);
-  void _rerouteStep(const Sensors& s, const Leg& L, float ry, uint32_t now);
-  bool _besideLine(const Sensors& s) const;
+  uint8_t _avPhase = 0;   // curved avoidance phase 40-42 (0 = none)
   float _lineYaw(const Leg& L, float ry) const;
-  bool _avPhase0Out() const;
-  int8_t _avBackDir = 0;
-  bool _rrEdges(const Sensors& s, float front, float latHintCw, float& lo, float& hi) const;
-  float _rrObY = 0;
-  void _avoidSmart(const Sensors& s, const Leg& L, float ry, uint32_t now);
-  float _newAhead(const Sensors& s, float look, float* lat);
-  // v5 simple sensor detour
+  // obstacle detection (v5) + curved avoidance (v6)
   bool _obsDetect(const Sensors& s, const Leg& L, uint32_t now, float& vCap);
   void _obsStart(uint32_t now, bool force, const char* why);
-  void _avoidSimple(const Sensors& s, const Leg& L, float ry, uint32_t now);
   float _obsFrontCmNow(const Sensors& s, bool* agree, float half = 0, float* lidOut = nullptr) const;   // half 0 = obsHalfWM
-  float _obsSideCmNow(const Sensors& s, int8_t os, float alMax) const;
-  float _obsLidarSide(const Sensors& s, int8_t os, float alMin, float alMax, float latMax, uint8_t* n) const;
-  float _obsLaneFree(const Sensors& s, float relDeg, float offM, float half, float look) const;
   // v6 curved avoidance
   float _gapFree(float devDeg, float half, float look) const;
   float _gapSide(int8_t os) const;
@@ -720,31 +574,12 @@ private:
   bool _gapRefOn = false, _gapLaneOn = false, _gapBaseOn = false;
   float _gapBaseYaw = 0;
   bool _gapRecent(uint32_t now) const { return _gapLastMs && now - _gapLastMs < gapRecentMs; }
-  void _obsUsUpdate(const Sensors& s);
-  void _obsUsReset(const Sensors& s);
-  float _usHist[2][3] = {{999, 999, 999}, {999, 999, 999}}, _usSide[2] = {999, 999};
-  uint8_t _usHi = 0, _obsClrN = 0;
-  bool _usReset = true;
-  bool _obsRoomDone = false;                        // 19.11.: curve-only room reversal done for this obstacle
-  uint8_t _obsReplanN = 0;
-  float _keepCm = 35;                               // 19.11.: side gap of this detour (corridor mode)
-  uint32_t _obsStallMs = 0;
-  float _obsStallOdo = 0;                           // 19.11.: stall check window (odometry)
-  uint8_t _obsRevRet = 20;                          // phase after the reversal (19)
-  float _obsRevM = 0.6f, _obsRevOdo = 0;
-  float _arcR = 0.8f, _arcLat0 = 0, _arcAng0 = 0;   // v5b: curve radius (m), learned on every curve back
-  float _avAng = 45, _avRet = 45;
-  int8_t _obsChooseSide(const Sensors& s, const Leg& L);
-  float _obsKeep(float sideCm, int8_t os, bool awayOnly) const;
-  bool _obsForce = false, _obsSeen = false;
-  uint8_t _obsMissN = 0, _obsRet = 0, _obsResumePh = 0;
-  float _obsLeg0 = 0, _obsClearAt = -1, _obsFront = 999, _obsSide = 999;
-  uint32_t _obsT0 = 0, _obsHoldMs = 0;
+  bool _obsForce = false;
+  float _obsFront = 999;
 
   // stuck detection
   uint16_t _ref[Sensors::kLidarPoints];
   float _refYaw = 0; uint32_t _refMs = 0; bool _refMoving = false; uint8_t _stuckN = 0, _backups = 0;
-  uint32_t _backupUntil = 0;
   // LiDAR localisation along the taught route
   RouteLocalizer _loc;
   uint16_t _scan[Sensors::kLidarPoints];
@@ -757,18 +592,16 @@ private:
   float _trimS = 0;   // 19.11.
   // v3 turn tactics + start turn
   enum Tac : uint8_t { TK_NONE = 0, TK_PIVOT = 1, TK_SWING = 2, TK_SHIFT = 3, TK_ARC = 4, TK_REST = 5, TK_ROLL = 6, TK_KTURN = 7 };
-  uint8_t _tk = TK_NONE, _tkNext = 0, _tkCycles = 0, _floorH = 0;
-  uint32_t _tkMs = 0, _tkWinMs = 0, _settleMs = 0;
-  float _tkYaw = 0, _shiftM = 0, _netM = 0, _stepTgt = NAN;
+  uint8_t _tk = TK_NONE;
+  uint32_t _tkMs = 0, _settleMs = 0;
+  float _shiftM = 0, _netM = 0, _stepTgt = NAN;
   uint32_t _dropMs = 0;
-  uint8_t _usN = 0; int _usFirst = 0;   // 19.11.: front ultrasonic plausibility (rain)
   bool _vetoLogged = false;
   float _settleYaw = 0;
-  bool _shiftBack = false, _floorOk = false, _startTurn = false, _tkBoosted = false;
+  bool _floorOk = false, _startTurn = false;
   float _odo = 0;                     // signed travel (forward +, backward -), effort units: detour dead reckoning
   uint32_t _guardMs = 0;             // since when the safety stop holds the wheels while DRIVE asks forward
   int8_t _kDir = 0;                   // K-turn: direction of the last segment (+1 forward, -1 backward, 0 none yet)
-  float _kYaw0 = 0;                   // K-turn: gyro at the start of the turn (progress check)
   uint8_t _climbN = 0;
   uint32_t _climbUntil = 0;
   uint8_t _startRounds = 0;
