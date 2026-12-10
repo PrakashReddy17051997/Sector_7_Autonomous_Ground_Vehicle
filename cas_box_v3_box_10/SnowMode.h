@@ -4,6 +4,9 @@
 // ends keep their lock between the snow piles. Off: the taught maps as before.
 // Only the MATCH (LocalLocalizer::scoreAt) uses the snow maps. The obstacle checks (newAhead / unknown points ahead)
 // keep the taught maps, so a snow pile on the path is still seen as an obstacle and the safety stops are unchanged.
+// 10.12. (log_101): the snow maps hold ONLY new objects (snow cells > 0.6 m from every taught wall, weight <= 12/15).
+// The first version also held shifted copies of the walls: on leg 2 the match locked 0.8 m (median) off the taught
+// walls = the rover steered too far right. Re-checked on log_101 leg 2: offset to the taught-wall pose 0.12 m median.
 // SNOW PATH (second switch, only with snow mode on): legs 1, 3, 4, 5 and 6 follow the path of the snow drive instead of
 // the taught path (leg 2 and the IMU curve legs 7-8 keep theirs; leg 2: the snow drive did not pass its origin).
 // Snow paths vs taught: leg 1 0.56 m mean off (max 0.93), leg 3 0.14, leg 4 0.14, leg 5 0.87 (max 1.76), leg 6 0.21 m.

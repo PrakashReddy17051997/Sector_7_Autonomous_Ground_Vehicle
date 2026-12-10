@@ -771,7 +771,9 @@ void RouteFollow::_step(const Sensors& s, const WallFollow& wf) {
     // distance, so the rover skipped the corner at building C. Now the path end counts only after
     // pathEndMinFrac of the taught effort, and never on yaw-only legs (LiDAR position unreliable there).
     const bool yawLeg = (yawLegs >> _i) & 1u;
-    if (_lp.atEnd() && !yawLeg && !((imuCurveLegs >> _i) & 1u) && !_lmkOn && _eff >= pathEndMinFrac * L.effort && (_state == DRIVE || _state == TURN)) {
+    // 10.12. (log_101: stuck in the drain, match score 0.00-0.16 for 10 s, the localiser ran on to the path end on the
+    // wheel command -> leg 3 started while still in leg 2): a path end counts only with a good match RIGHT NOW
+    if (_lp.atEnd() && _lp.score() >= minPathScore && !yawLeg && !((imuCurveLegs >> _i) & 1u) && !_lmkOn && _eff >= pathEndMinFrac * L.effort && (_state == DRIVE || _state == TURN)) {
       _nextLeg(s, "path end"); return;
     }
   }
@@ -1305,7 +1307,7 @@ bool RouteFollow::_lmkDrive(const Sensors& s, float ry, float v) {
   LandmarkLeg::Out o = _lmk.step(_scan, ry, L.ref, sM, 0.25f, tilted, rolled);
   _lmkWhy = o.why;
   // the locked localizer at the end of the taught path ends a landmark leg too (like the path legs)
-  if (!o.done && lpOk && _lp.atEnd() && _eff >= pathEndMinFrac * L.effort) { o.done = true; o.why = "path end"; }
+  if (!o.done && lpOk && _lp.atEnd() && _lp.score() >= minPathScore && _eff >= pathEndMinFrac * L.effort) { o.done = true; o.why = "path end"; }   // 10.12.: good match now (log_101)
   // 26.11. (log_055 11:45): leg 9 starts at the pole, the taught path M60-M61 is only 3.5 m, the table runs to 8-10 m:
   // the localizer passed the taught leg end at 731 s, the leg went on 20 s (~6 m) on odometry into the open area.
   // lmkNeedEndLegs: the locked localizer at the path end ends the leg (after >= 2 m, against a jump at the start)

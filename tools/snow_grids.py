@@ -1,8 +1,6 @@
 #!/usr/bin/env python3
-"""Snow mode grids: the LiDAR scans of the snow drive (Snow_log_merged) rasterised into every LocalPath leg frame.
-
-Usage (from the repo): python3 tools/snow_grids.py cas_box_v3_box_10/LocalPath.h cas_box_log/Snow_log_merged.csv \
-       cas_box_log/Snow_log_merged_traj.csv cas_box_v3_box_10/LocalPathSnow.h   (CSV: analyze_log.py, traj: lidar_map.py)
+"""Snow mode grids (usage: python3 tools/snow_grids.py cas_box_v3_box_10/LocalPath.h cas_box_log/Snow_log_merged.csv
+   cas_box_log/Snow_log_merged_traj.csv cas_box_v3_box_10/LocalPathSnow.h): the LiDAR scans of the snow drive (Snow_log_merged) rasterised into every LocalPath leg frame.
 1) parse LocalPath.h (legs, grids, origins in the web-map frame)
 2) align the snow SLAM trajectory (lidar_map.py) to the web-map frame (correlative search on the taught walls)
 3) per leg: take the snow scans near that leg, refine the pose offset against the leg's taught grid, rasterise
@@ -25,7 +23,8 @@ for m in re.finditer(r'\{(\d+), kPath(\d+), ([\d.]+)f, (-?\d+), (-?\d+), (\d+), 
     legs.append(dict(k=k, lo=np.array([int(m.group(4)), int(m.group(5))]) / 100.0, grid=g, path=paths[k],
                      origin=np.array([float(m.group(11)), float(m.group(12)), float(m.group(13))])))
 print('legs', len(legs))
-SKIP = {6, 7}   # legs 7-8: IMU curve legs keep the taught / hand-made arc
+SKIP = {6, 7}
+NEW_M, SNOW_MAX = 0.6, 12   # snow object = > 0.6 m from any taught wall; at most 12/15 (legs 7-8 in SKIP: IMU curve legs keep their arc)
 
 def T(P, x, y, th):
     c, s = np.cos(th), np.sin(th); return np.c_[x + c * P[:, 0] - s * P[:, 1], y + s * P[:, 0] + c * P[:, 1]]
@@ -120,7 +119,11 @@ for L in legs:
     occ = np.ones((nx, ny), bool); ij = ((Q - lo) / LP.RES).astype(int)
     k = (ij[:, 0] >= 0) & (ij[:, 0] < nx) & (ij[:, 1] >= 0) & (ij[:, 1] < ny); occ[ij[k, 0], ij[k, 1]] = False
     snow = np.round(15 * np.exp(-0.5 * (distance_transform_edt(occ) * LP.RES / LP.SIG) ** 2)).astype(np.uint8)
-    merged = np.maximum(g, snow)
+    # 10.12. (log_101: leg 2 locked on shifted copies of walls, best taught pose 0.5-1 m / 3-6 deg away): add ONLY new
+    # objects - snow cells more than NEW_M from every taught wall cell, capped at SNOW_MAX - never a shifted copy of a wall
+    tw = distance_transform_edt(g < 10) * LP.RES                  # m to the nearest taught wall cell
+    snew = np.where((tw > NEW_M) & (snow >= 1), np.minimum(snow, SNOW_MAX), 0).astype(np.uint8)
+    merged = np.maximum(g, snew)
     # localisation check: mean per-scan score at the refined poses, taught grid vs snow grid
     def per(gr):
         v = []
