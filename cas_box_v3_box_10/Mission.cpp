@@ -54,6 +54,7 @@ const cd=document.createElement('script');cd.src='/countdown.js';document.body.a
 const cl=document.createElement('script');cl.src='/cal.js';document.body.appendChild(cl);  // 19.11.: Calibration card
 const mv=document.createElement('script');mv.src='/motion.js';document.body.appendChild(mv);  // 30.11.: MotionUi card
 const lf=document.createElement('script');lf.src='/lift.js';document.body.appendChild(lf);  // 30.11.: LiftGuard card
+const sn=document.createElement('script');sn.src='/snow.js';document.body.appendChild(sn);  // 10.12.: Snow mode card
 })();)rawjs";
 
 // ---------------------------------------------------------------------------------------------

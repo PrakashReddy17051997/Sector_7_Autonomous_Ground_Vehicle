@@ -76,6 +76,7 @@
 #include "CalibrationManager.h"   // 19.11.: per-box LiDAR angle + start trim in flash
 #include "SelfCheck.h"            // 24.11.: sensor check during the countdown
 #include "MotionUi.h"             // MotionUi (30.11.): acceleration card on the web page
+#include "SnowMode.h"   // 10.12.
 #include "LiftGuard.h"            // LiftGuard (30.11.): lifted -> wheels stop, web card "Lift stop"
 #include "DriveLog.h"
 #include "SafetyGuard.h"
@@ -316,6 +317,7 @@ void setup() {
   countdown.begin(hmi.server());   // 18.11.
   motionUi.begin(hmi.server());    // MotionUi (30.11.): /motion.js, /motion.json
   lift.begin(hmi.server());        // LiftGuard (30.11.): /lift.js, /lift.json, /lift
+  SnowMode::begin(hmi.server());   // 10.12.: Snow mode card /snow.js, /snow.json, /snow?on=
   // 19.11.: calibration card + endpoints (the flash is written in loop())
   hmi.server()->on("/selfcheck.json", HTTP_GET, [](AsyncWebServerRequest* req) { req->send(200, "application/json", selfCheck.json()); });   // 24.11.
   hmi.server()->on("/cal.js", HTTP_GET, [](AsyncWebServerRequest* req) { req->send(200, "application/javascript", kCalJs); });

@@ -2,6 +2,8 @@
 #include <math.h>
 #include <string.h>
 #include "LocalPath.h"
+#include "LocalPathSnow.h"   // 10.12.: snow mode maps
+#include "SnowMode.h"
 
 using namespace LocalPathMap;
 
@@ -14,6 +16,17 @@ static const int8_t kDthFine[] = {-1, 0, 1};
 static const int8_t kDthZero[] = {0};
 static const float kDeg = 0.01745329252f;
 
+// 10.12.: snow mode - the leg as the localiser sees it: the snow drive's path (LocalPathSnow::kPath) when "snow path" is
+// on and the leg has one (legs 1, 3-6), else the taught path. Frames, origins and hand-over poses are the same.
+static Leg legOf(uint8_t i) {
+  Leg L = kLeg[i];
+  if (SnowMode::pathLeg() && i < sizeof(LocalPathSnow::kPathN) / sizeof(LocalPathSnow::kPathN[0]) && LocalPathSnow::kPath[i] &&
+      LocalPathSnow::kPathN[i] >= 2) {
+    L.path = LocalPathSnow::kPath[i]; L.nPath = LocalPathSnow::kPathN[i]; L.sEnd = LocalPathSnow::kPathS[i];
+  }
+  return L;
+}
+
 static inline float wrapPi(float a) {
   a = fmodf(a + 3.14159265f, 6.28318531f);
   if (a < 0) a += 6.28318531f;
@@ -22,11 +35,11 @@ static inline float wrapPi(float a) {
 
 bool LocalLocalizer::hasMap() const { return kLegs > 0; }
 uint8_t LocalLocalizer::legs() const { return kLegs; }
-float LocalLocalizer::sEnd() const { return kLeg[_leg].sEnd; }
+float LocalLocalizer::sEnd() const { return legOf(_leg).sEnd; }
 
 // 27.11. (IMU curve legs): taught path direction at s (m from the leg start), over +-0.5 m (2 points of 0.25 m)
 float LocalLocalizer::tangentAt(float s) const {
-  const Leg& L = kLeg[_leg];
+  const Leg L = legOf(_leg);
   if (L.nPath < 2) return 0;
   int k = (int)(s / kStep + 0.5f);
   if (k < 0) k = 0;
@@ -43,22 +56,23 @@ bool LocalLocalizer::legOrigin(uint8_t leg, float& x, float& y, float& th) const
   x = kLeg[leg].origX; y = kLeg[leg].origY; th = kLeg[leg].origTh;
   return true;
 }
-uint16_t LocalLocalizer::legPathN(uint8_t leg) const { return leg < kLegs ? kLeg[leg].nPath : 0; }
+uint16_t LocalLocalizer::legPathN(uint8_t leg) const { return leg < kLegs ? legOf(leg).nPath : 0; }
 void LocalLocalizer::legPathLocal(uint8_t leg, uint16_t i, float& x, float& y) const {
   x = y = 0;
-  if (leg >= kLegs || i >= kLeg[leg].nPath) return;
-  x = kLeg[leg].path[2 * i] * 0.01f; y = kLeg[leg].path[2 * i + 1] * 0.01f;
+  if (leg >= kLegs || i >= legOf(leg).nPath) return;
+  const Leg L2 = legOf(leg); x = L2.path[2 * i] * 0.01f; y = L2.path[2 * i + 1] * 0.01f;
 }
 void LocalLocalizer::legPathMap(uint8_t leg, uint16_t i, float& x, float& y) const {
   x = y = 0;
-  if (leg >= kLegs || i >= kLeg[leg].nPath) return;
-  const Leg& L = kLeg[leg];
+  if (leg >= kLegs || i >= legOf(leg).nPath) return;
+  const Leg L = legOf(leg);
   const float px = L.path[2 * i] * 0.01f, py = L.path[2 * i + 1] * 0.01f, c = cosf(L.origTh), s = sinf(L.origTh);
   x = L.origX + c * px - s * py;
   y = L.origY + s * px + c * py;
 }
 
 void LocalLocalizer::begin(uint8_t leg) {
+  SnowMode::pathLeg() = SnowMode::path();   // 10.12.: snow path choice for this leg
   _leg = leg < kLegs ? leg : 0;
   _x = _y = _th = 0;
   _pi = 0;
@@ -77,7 +91,7 @@ void LocalLocalizer::begin(uint8_t leg) {
 // Douglas-Peucker on the taught path of this leg: keep the point farthest from the chord while it is
 // > 12 cm off, recursively (explicit stack, no recursion). Result: corner indices in path order.
 void LocalLocalizer::_buildWp() {
-  const Leg& L = kLeg[_leg];
+  const Leg L = legOf(_leg);
   const int n = L.nPath;
   _nWp = 0;
   if (n < 2) { _wp[_nWp++] = 0; return; }
@@ -122,7 +136,7 @@ uint16_t LocalLocalizer::_wpAt(float minAheadM) const {
 // piece ends first). The carrot is always on a straight line between two corners -> a steady heading
 // on straight pieces (the scan-match noise of the taught path is gone), and it cuts the corners a bit.
 void LocalLocalizer::waypoint(float lookM, float& lx, float& ly) const {
-  const Leg& L = kLeg[_leg];
+  const Leg L = legOf(_leg);
   if (_nWp < 2) { lx = L.path[0] * 0.01f; ly = L.path[1] * 0.01f; return; }
   uint8_t k = 0;                                   // piece k = corner k -> corner k+1, holds _pi
   while (k + 2 < _nWp && _wp[k + 1] <= _pi) k++;
@@ -150,7 +164,7 @@ void LocalLocalizer::waypoint(float lookM, float& lx, float& ly) const {
 }
 
 float LocalLocalizer::crossTrack() const {
-  const Leg& L = kLeg[_leg];
+  const Leg L = legOf(_leg);
   if (_nWp < 2) return 0;
   uint8_t k = 0;
   while (k + 2 < _nWp && _wp[k + 1] <= _pi) k++;
@@ -170,7 +184,7 @@ float LocalLocalizer::headingErrorToWaypoint(float lookM) const {
 }
 
 void LocalLocalizer::waypointGlobal(float minAheadM, float& gx, float& gy) const {
-  const Leg& L = kLeg[_leg];
+  const Leg L = legOf(_leg);
   float lx, ly;
   waypoint(minAheadM, lx, ly);
   const float c = cosf(L.origTh), s = sinf(L.origTh);
@@ -180,15 +194,16 @@ void LocalLocalizer::waypointGlobal(float minAheadM, float& gx, float& gy) const
 
 // sum of the 4-bit likelihood under the points / 15 / n
 float LocalLocalizer::scoreAt(const float* px, const float* py, int n, float x, float y, float th) const {
-  const Leg& L = kLeg[_leg];
+  const Leg L = legOf(_leg);
   const float c = cosf(th), s = sinf(th), lx = L.loX * 0.01f, ly = L.loY * 0.01f;
+  const uint8_t* G = (SnowMode::on() && _leg < sizeof(LocalPathSnow::kGrid) / sizeof(LocalPathSnow::kGrid[0])) ? LocalPathSnow::kGrid[_leg] : L.grid;   // 10.12.
   int sum = 0;
   for (int k = 0; k < n; k++) {
     const float wx = x + c * px[k] - s * py[k], wy = y + s * px[k] + c * py[k];
     const int i = (int)((wx - lx) * kInvRes), j = (int)((wy - ly) * kInvRes);
     if (i < 0 || i >= L.nx || j < 0 || j >= L.ny) continue;
     const uint32_t idx = (uint32_t)i * L.ny + j;
-    const uint8_t b = L.grid[idx >> 1];
+    const uint8_t b = G[idx >> 1];
     sum += (idx & 1) ? (b >> 4) : (b & 15);
   }
   return n ? (sum / 15.0f) / n : 0;
@@ -252,7 +267,7 @@ void LocalLocalizer::_match(const float* px, const float* py, int n, bool wide) 
 void LocalLocalizer::_relocate(const float* px, const float* py, int n) {
   if (_relocWait > 0) { _relocWait--; return; }
   _relocWait = kRelocEvery - 1;
-  const Leg& L = kLeg[_leg];
+  const Leg L = legOf(_leg);
   float hx[(kN + 1) / 2], hy[(kN + 1) / 2];   // every 2nd point (stack: loop task)
   int hn = 0;
   for (int k = 0; k < n; k += 2) { hx[hn] = px[k]; hy[hn] = py[k]; hn++; }
@@ -291,7 +306,7 @@ void LocalLocalizer::_relocate(const float* px, const float* py, int n) {
 }
 
 void LocalLocalizer::_project() {
-  const Leg& L = kLeg[_leg];
+  const Leg L = legOf(_leg);
   const int lo = (int)_pi - 8 > 0 ? (int)_pi - 8 : 0;
   const int hi = (int)_pi + 40 < (int)L.nPath ? (int)_pi + 40 : (int)L.nPath;
   float bd = 1e9f;
@@ -367,12 +382,13 @@ void LocalLocalizer::step(const uint16_t* scanCm, float dyawRad, float effDelta,
     }
   }
   _project();
-  if (_pi * kStep >= kLeg[_leg].sEnd - 0.25f) _atEnd = true;   // last leg too: route done
+  if (_pi * kStep >= legOf(_leg).sEnd - 0.25f) _atEnd = true;   // last leg too: route done
 }
 
 void LocalLocalizer::nextLeg() {
+  SnowMode::pathLeg() = SnowMode::path();   // 10.12.: snow path choice for the next leg (taken before it starts)
   if (_leg + 1 >= kLegs) return;
-  const Leg& L = kLeg[_leg];
+  const Leg L = legOf(_leg);
   // pose into the next frame (origin = L.next in this frame)
   const float c = cosf(-L.nextTh), s = sinf(-L.nextTh);
   const float dx = _x - L.nextX, dy = _y - L.nextY;
@@ -386,7 +402,7 @@ void LocalLocalizer::nextLeg() {
 }
 
 uint8_t LocalLocalizer::newPointsAhead(const uint16_t* scanCm, float half, float look) const {
-  const Leg& L = kLeg[_leg];
+  const Leg L = legOf(_leg);
   const float c = cosf(_th), s = sinf(_th), lx = L.loX * 0.01f, ly = L.loY * 0.01f;
   uint8_t n = 0;
   for (int i = 0; i < kN; i++) {
@@ -408,7 +424,7 @@ uint8_t LocalLocalizer::newPointsAhead(const uint16_t* scanCm, float half, float
 }
 
 float LocalLocalizer::newAhead(const uint16_t* scanCm, float half, float look, float* latM) const {
-  const Leg& L = kLeg[_leg];
+  const Leg L = legOf(_leg);
   const float c = cosf(_th), s = sinf(_th), lx = L.loX * 0.01f, ly = L.loY * 0.01f;
   float b1 = 99, b2 = 99, l1 = 0, l2 = 0;
   for (int i = 0; i < kN; i++) {
@@ -432,7 +448,7 @@ float LocalLocalizer::newAhead(const uint16_t* scanCm, float half, float look, f
 }
 
 float LocalLocalizer::headingErrorTo(float lookM) const {
-  const Leg& L = kLeg[_leg];
+  const Leg L = legOf(_leg);
   int q = _pi + (int)(lookM / kStep + 0.5f);
   if (q >= L.nPath) q = L.nPath - 1;
   const float tx = L.path[2 * q] * 0.01f, ty = L.path[2 * q + 1] * 0.01f;
@@ -440,7 +456,7 @@ float LocalLocalizer::headingErrorTo(float lookM) const {
 }
 
 void LocalLocalizer::global(float& gx, float& gy, float& gth) const {
-  const Leg& L = kLeg[_leg];
+  const Leg L = legOf(_leg);
   const float c = cosf(L.origTh), s = sinf(L.origTh);
   gx = L.origX + c * _x - s * _y;
   gy = L.origY + s * _x + c * _y;
