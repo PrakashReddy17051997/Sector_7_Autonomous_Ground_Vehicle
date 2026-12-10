@@ -286,7 +286,10 @@ void setup() {
   snprintf(boxPassword, sizeof(boxPassword), "CASbox%02d", BOX_ID);
   uint8_t channel = (BOX_ID % 2) ? 1 : 11;
 
-  hmi.setTitle(String("CAS Box ") + BOX_ID);
+  hmi.setTitle(String("CAS Box ") + BOX_ID + " - fw 10.12 snow");   // 10.12.: the firmware shows in the page title
+  // 10.12.: the phone kept the OLD /mission.js and /countdown.js of an earlier firmware (no drop-down after flashing):
+  // every response from the box says "do not cache"
+  DefaultHeaders::Instance().addHeader("Cache-Control", "no-store, max-age=0");
   hmi.enableDrivePad(MAX_SPEED);
   hmi.setStateText("Starting ...");
   // Gentle start (2026-11-01, brownout resets at power-on): the Wi-Fi radio starts at reduced transmit
