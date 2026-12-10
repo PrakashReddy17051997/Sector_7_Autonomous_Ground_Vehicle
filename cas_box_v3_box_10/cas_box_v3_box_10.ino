@@ -87,7 +87,7 @@
 #include <esp_wifi.h>
 
 // ---- YOUR KIT ------------------------------------------------------------------------------
-const int BOX_ID = 10;                      // 24.11.: THIS FOLDER = box 10 + rover 10 (cas_box_v3 = box 7 + rover 7)
+const int BOX_ID = 8;                       // 24.11.: THIS FOLDER = box 10 + rover 10 (cas_box_v3 = box 7 + rover 7)
 // Wi-Fi transmit power: at start (smallest current spike) and while running. Raise WIFI_TX_RUN to
 // WIFI_POWER_19_5dBm only if the phone or the rover lose the connection - and only with a good supply.
 #define WIFI_TX_START WIFI_POWER_8_5dBm
