@@ -19,6 +19,9 @@ c.innerHTML="<div class='sectionTitle'>Mission (full auto) - keep this page open
  +"<select id='msL' style='padding:6px;max-width:100%'></select>"
  +"<button class='btnTiny' id='msO'>Test this leg only</button>"
  +"<button class='btnTiny' id='msA'>Start here, continue</button></div>"
+ +"<div class='label' style='margin-top:10px'>Driving mode</div>"
+ +"<select id='msM' style='padding:6px;max-width:100%'><option value='0'>Normal (taught maps + taught path)</option>"
+ +"<option value='1'>Snow mode (snow maps, taught path)</option><option value='2'>Snow mode + snow drive path (legs 1, 3-6)</option></select>"
  +"<button class='stop' id='msS' style='width:100%;padding:18px;margin-top:10px;font-size:20px'>&#9632; STOP</button>"
  +"<div class='value' id='msInfo' style='margin-top:10px'>-</div><div class='label' id='msMore'></div>"
  +"<div class='label' id='msEnd'></div>"
@@ -47,6 +50,11 @@ $('msO').onclick=()=>go('/mission/route?only=1&leg='+$('msL').value+'&spd='+spd(
 $('msA').onclick=()=>go('/mission/route?leg='+$('msL').value+'&spd='+spd().toFixed(2));
 $('msC').onclick=()=>go('/mission/resume?spd='+spd().toFixed(2));
 $('msS').onclick=()=>fetch('/mission/stop',{cache:'no-store'}).then(st);
+// 10.12.: driving mode (snow) - same setting as the Countdown card's drop-down
+const snShow=j=>{const v=j.on?(j.path?'2':'1'):'0';['msM','cdM'].forEach(id=>{const e=document.getElementById(id);if(e&&document.activeElement!==e)e.value=v;});};
+const snPoll=()=>fetch('/snow.json',{cache:'no-store'}).then(r=>r.json()).then(snShow).catch(()=>{});
+$('msM').onchange=e=>fetch('/snow?mode='+e.target.value,{cache:'no-store'}).then(r=>r.json()).then(snShow).catch(()=>{});
+snPoll();setInterval(snPoll,3000);
 setInterval(()=>{if(running&&!document.hidden)fetch('/mission/alive',{cache:'no-store'}).catch(()=>{});},250);
 setInterval(st,1000);st();
 const rm=document.createElement('script');rm.src='/routemap.js';document.body.appendChild(rm);  // Route map card
@@ -54,7 +62,6 @@ const cd=document.createElement('script');cd.src='/countdown.js';document.body.a
 const cl=document.createElement('script');cl.src='/cal.js';document.body.appendChild(cl);  // 19.11.: Calibration card
 const mv=document.createElement('script');mv.src='/motion.js';document.body.appendChild(mv);  // 30.11.: MotionUi card
 const lf=document.createElement('script');lf.src='/lift.js';document.body.appendChild(lf);  // 30.11.: LiftGuard card
-const sn=document.createElement('script');sn.src='/snow.js';document.body.appendChild(sn);  // 10.12.: Snow mode card
 })();)rawjs";
 
 // ---------------------------------------------------------------------------------------------

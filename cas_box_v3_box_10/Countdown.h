@@ -19,6 +19,9 @@ c.innerHTML="<div class='sectionTitle'>Countdown start (demo)</div>"
  +"<label style='display:flex;gap:6px;align-items:center'><input type='checkbox' id='cdLog' checked> start the drive log when activated</label>"
  +"<div class='label' style='margin-top:8px'>2 &middot; Mission at 0 s</div>"
  +"<select id='cdLeg' style='padding:6px;max-width:100%'><option value='0'>Whole route (from leg 1)</option></select>"
+ +"<div class='label' style='margin-top:6px'>Driving mode</div>"
+ +"<select id='cdM' style='padding:6px;max-width:100%'><option value='0'>Normal (taught maps + taught path)</option>"
+ +"<option value='1'>Snow mode (snow maps, taught path)</option><option value='2'>Snow mode + snow drive path (legs 1, 3-6)</option></select>"
  +"<label style='display:flex;gap:6px;align-items:center;margin-top:6px'><input type='checkbox' id='cdQ'> phone OFF during the mission (demo; double tap = Wi-Fi back)</label>"
  +"<div class='label' style='margin-top:8px'>3 &middot; Start time (local time of this phone)</div>"
  +"<div style='display:flex;gap:8px;flex-wrap:wrap;align-items:center'>"
@@ -40,8 +43,11 @@ const get=u=>fetch(u,{cache:'no-store'});
 fetch('/mission/legs',{cache:'no-store'}).then(r=>r.json()).then(a=>{
  a.forEach((n,i)=>{if(i==0)return;const o=document.createElement('option');o.value=i;o.textContent='From leg '+(i+1)+': '+n;$('cdLeg').appendChild(o);});}).catch(()=>{});
 get('/radio.json').then(r=>r.json()).then(j=>{$('cdQ').checked=!!j.quiet;}).catch(()=>{});
+get('/snow.json').then(r=>r.json()).then(j=>{$('cdM').value=j.on?(j.path?'2':'1'):'0';}).catch(()=>{});
+$('cdM').onchange=e=>get('/snow?mode='+e.target.value).catch(()=>{});
 $('cdOn').onclick=async()=>{
  try{
+  await get('/snow?mode='+$('cdM').value);   // 10.12.: driving mode for the countdown run
   if($('cdLog').checked) await get('/log/start');
   await get('/radio?quiet='+($('cdQ').checked?1:0));
   await get('/countdown?on=1&t='+encodeURIComponent($('cdT').value)+'&tz='+new Date().getTimezoneOffset()+'&spd='+spd().toFixed(2)+'&leg='+$('cdLeg').value);
@@ -59,7 +65,7 @@ async function st(){try{
  let sc='';
  try{const c=await (await get('/selfcheck.json')).json();
   if(j.active) sc='  |  self-check '+c.s+' s: '+(c.bad?('US OFF: '+c.bad):'ultrasonics OK')+(c.warn?(' | '+c.warn):'')+(c.ok===false?(' | START BLOCKED: '+c.block):' | check OK');}catch(e){}
- $('cdMore').textContent='log: '+lg+'  |  '+rq+'  |  at 0 s: '+(j.leg>0?('from leg '+(j.leg+1)):'whole route')+', speed '+spd().toFixed(2)+sc;
+ $('cdMore').textContent='log: '+lg+'  |  '+rq+'  |  at 0 s: '+(j.leg>0?('from leg '+(j.leg+1)):'whole route')+', speed '+spd().toFixed(2)+', mode '+({'0':'normal','1':'SNOW','2':'SNOW + snow path'}[$('cdM').value])+sc;
 }catch(e){}}
 setInterval(st,1000);st();
 })();)rawjs";

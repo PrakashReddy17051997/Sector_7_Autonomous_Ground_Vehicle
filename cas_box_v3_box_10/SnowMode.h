@@ -7,7 +7,8 @@
 // SNOW PATH (second switch, only with snow mode on): legs 1, 3, 4, 5 and 6 follow the path of the snow drive instead of
 // the taught path (leg 2 and the IMU curve legs 7-8 keep theirs; leg 2: the snow drive did not pass its origin).
 // Snow paths vs taught: leg 1 0.56 m mean off (max 0.93), leg 3 0.14, leg 4 0.14, leg 5 0.87 (max 1.76), leg 6 0.21 m.
-// Web card "Snow mode": /snow.js, data /snow.json, switches /snow?on=0|1 and /snow?path=0|1. Kept across restarts (Preferences "snow"),
+// Web: a "Driving mode" drop-down in the Mission (full auto) card and in the Countdown card (Normal / Snow / Snow +
+// snow drive path) -> /snow?mode=0|1|2, data /snow.json. (/snow?on= and /snow?path= still work.) Kept across restarts (Preferences "snow"),
 // but Erase All Flash clears it (default OFF).
 #include <Arduino.h>
 #include <ESPAsyncWebServer.h>
@@ -53,6 +54,11 @@ inline void begin(AsyncWebServer* server) {
       const bool v = req->getParam("on")->value().toInt() != 0;
       on() = v; if (!v) path() = false;
       Serial.printf("[snow] snow mode %s (page)\n", v ? "ON" : "off");
+    }
+    if (req->hasParam("mode")) {                // 10.12.: drop-down in the Mission / Countdown cards: 0 normal, 1 snow, 2 snow + path
+      const int m = req->getParam("mode")->value().toInt();
+      on() = m >= 1; path() = m >= 2;
+      Serial.printf("[snow] driving mode %s (page)\n", m >= 2 ? "SNOW + snow drive path" : (m == 1 ? "SNOW" : "normal"));
     }
     if (req->hasParam("path")) {
       path() = on() && req->getParam("path")->value().toInt() != 0;
