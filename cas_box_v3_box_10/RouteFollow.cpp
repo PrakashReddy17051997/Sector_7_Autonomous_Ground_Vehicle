@@ -1062,7 +1062,9 @@ void RouteFollow::_step(const Sensors& s, const WallFollow& wf) {
       if (_lmkOn && ((lmkPathOverLegs >> _i) & 1u)) {
         const bool ok = pathLocked() && _lp.leg() == _i;
         const bool was = _lmkPathNow;
+        if (was) { _pathYawHeld = _wrap(ry + _ctrlErr); _pathYawOk = true; }   // 10.12.: what the path asked for last tick
         _lmkPathNow = ok && _lp.score() >= (_lmkPathNow ? lmkPathOffScore : lmkPathOnScore);
+        if (was && !_lmkPathNow) _carryEff0 = _eff;                               // 10.12.: carry starts here
         if (_lmkPathNow != was) Serial.printf("[route] leg %u: %s (score %.2f)\n", (unsigned)(_i + 1),
                                              _lmkPathNow ? "taught path steers" : "landmark steering", _lp.score());
       } else _lmkPathNow = false;
@@ -1239,7 +1241,7 @@ bool RouteFollow::setLandmarkLeg(uint8_t legIdx, const LmkPhase* ph, uint8_t n, 
 }
 
 void RouteFollow::_lmkBegin() {
-  _lmkOn = false; _lmkPathNow = false;
+  _lmkOn = false; _lmkPathNow = false; _pathYawOk = false;   // 10.12.
   _lmkWhy = "";
   for (uint8_t k = 0; k < _lmkN; k++) {
     const LmkSlot& sl = _lmkSlot[k];
@@ -1304,8 +1306,16 @@ bool RouteFollow::_lmkDrive(const Sensors& s, float ry, float v) {
     return false;
   }
   _peInit = false;
-  if (!_yawDesInit) { _yawDesF = o.yawDes; _yawDesInit = true; }
-  _yawDesF = _wrap(_yawDesF + 0.5f * _wrap(o.yawDes - _yawDesF));   // same light smoothing as the wall legs
+  // 10.12.: carry the last path heading for lmkCarryM after the match dropped, unless a side line steers this scan
+  float want = o.yawDes;
+  const bool sideLine = !noLine && strcmp(_lmk.typeName(), "side PID") == 0;
+  if (lmkCarryOn && ((lmkPathOverLegs >> _i) & 1u) && _pathYawOk && !sideLine &&
+      (_eff - _carryEff0) * lmkMPerEff < lmkCarryM) {
+    want = _pathYawHeld;
+    _lmkWhy = "path heading carried";
+  }
+  if (!_yawDesInit) { _yawDesF = want; _yawDesInit = true; }
+  _yawDesF = _wrap(_yawDesF + 0.5f * _wrap(want - _yawDesF));   // same light smoothing as the wall legs
   _drive(_wrap(_yawDesF - ry), v, true);   // nose frame like ref: the taught lineOff already holds the crab
   return false;
 }

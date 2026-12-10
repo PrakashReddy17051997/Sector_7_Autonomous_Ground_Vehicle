@@ -225,6 +225,13 @@ public:
   // lmkPathOverLegs the taught LiDAR path steers while the match is good (on at lmkPathOnScore, off below
   // lmkPathOffScore; the HOLD +-holdTolDeg limit stays), else the landmark steering. 093 leg 2: score >= 0.5 76 %.
   uint32_t lmkPathOverLegs = (1u << 1);
+  // 10.12. (logs 094 / 099, leg 2): when the match drops on ramp 1 (score < 0.45) the landmark steering took over with the
+  // gyro ref of the old teaching run - 094: carrot error -42..-59 deg at s 10-16 m, 099 (landmarks only): -45 deg for
+  // 25 s, the rover held its heading while the taught path bent right = the "left drift". Now the heading the taught
+  // path asked for last is CARRIED for lmkCarryM metres after the match drops, as long as no side line steers
+  // (anchor / hold phases). A side line (store front) or the path match coming back takes over again.
+  bool lmkCarryOn = true;
+  float lmkCarryM = 6.0f;
   float lmkPathOnScore = 0.6f, lmkPathOffScore = 0.45f;
   bool lpAnchor = true;
   float lpAnchorScore = 0.8f, lpAnchorGain = 0.05f, lpAnchorStepDeg = 0.3f, lpAnchorMaxDeg = 15.0f;
@@ -628,7 +635,8 @@ private:
   float _boost = 0, _progCm = 99;
   uint8_t _why = 0;
   uint8_t _endCode = 0;   // 04.12.: see lastEndCode()
-  bool _lmkPathNow = false;   // 05.12.: landmark leg steered on the taught path right now (lmkPathOverLegs)
+  bool _lmkPathNow = false;
+  float _pathYawHeld = 0, _carryEff0 = 0; bool _pathYawOk = false;   // 10.12.: lmkCarry   // 05.12.: landmark leg steered on the taught path right now (lmkPathOverLegs)
   float _lpAnchorSum = 0;   // 04.12.: LiDAR heading anchor, sum on this leg
   float _ctrlErr = 0;
   // wall reading filter (median of 5)
