@@ -96,6 +96,12 @@ public:
   // height rule needs the rover standing: the sketch sets driving = wheels commanded in the last 2 s. Tipped (> tipDeg)
   // stops in both cases.
   bool driving = false;
+  // 10.12. Wi-Fi only (never a wheel stop): picking the rover up is usually slower than vMin and lower than 0.40 m, and the
+  // rover tilts in the hands. Standing (not driving): a rise above wifiLiftLowM at wifiVMin, OR roll / pitch more than
+  // wifiTiltDeg away from the last still standing attitude -> open the Wi-Fi. A false wake only opens the Wi-Fi.
+  float wifiLiftLowM = 0.15f;   // m
+  float wifiVMin = 0.30f;       // m/s
+  float wifiTiltDeg = 15.0f;    // deg against the standing attitude
 
   void begin(AsyncWebServer* server) {
     hLift = rampMaxM + marginM;
@@ -160,6 +166,7 @@ public:
       if (_vUp > _vMax) _vMax = _vUp;
       if (_hUp > _hMaxOut) _hMaxOut = _hUp;
       if (!_wifiDone && _hUp > wifiLiftM && _vRise > vMin && !driving) { _wifiDone = true; _wifiN++; Serial.println("[lift] rise > wifiLiftM -> Wi-Fi"); }   // 04.12.: not while driving
+      if (!_wifiDone && _hUp > wifiLiftLowM && _vRise > wifiVMin && !driving) { _wifiDone = true; _wifiN++; Serial.println("[lift] picked up (low rise) -> Wi-Fi"); }   // 10.12.
       if (now - _riseMs > riseMs || _vUp < -0.3f) { _rise = false; _vUp = 0; _hUp = 0; _wifiDone = false; }   // rise over
     }
 
@@ -168,6 +175,12 @@ public:
     if (!level || aAll > stillMs2) _stillSince = now;
     _level = level;
     _stillOk = now - _stillSince >= stillMs;
+    // 10.12.: standing attitude (taken while still and not driving); tilted away from it while standing -> Wi-Fi
+    if (aAll <= stillMs2 && !driving && now - _stillSince >= 500) { _refRoll = s.rollDeg(); _refPitch = s.pitchDeg(); _refOk = true; }
+    if (driving) _refOk = false;
+    const bool tiltAway = _refOk && (fabsf(s.rollDeg() - _refRoll) > wifiTiltDeg || fabsf(s.pitchDeg() - _refPitch) > wifiTiltDeg);
+    if (tiltAway && !_tiltWoke) { _tiltWoke = true; _wifiN++; Serial.println("[lift] tilted in the hands -> Wi-Fi"); }
+    if (!tiltAway && now - _stillSince >= 500) _tiltWoke = false;
 
     if (!on || _lifted) return;
     const char* why = nullptr;
@@ -184,6 +197,14 @@ public:
   void apply(float& l, float& r) const { if (on && _lifted) { l = 0; r = 0; } }
 
   bool lifted() const { return on && _lifted; }
+  // 04.12. (log_086): carried to the start -> latched; Start / Resume did nothing for 33 s. The sketch calls this while a
+  // mission runs: the rover standing level and still (as for the card's Clear) = it was put down -> clear.
+  bool clearIfDown() {
+    if (!_lifted || !_canClear()) return false;
+    _lifted = false; _vUp = 0; _hUp = 0; _vMax = 0; _rise = false;
+    Serial.println("[lift] cleared: mission running, rover level and still");
+    return true;
+  }
   uint16_t wifiLifts() const { return _wifiN; }   // 01.12.: counts lifts (> wifiLiftM) and stops -> Wi-Fi on
   const char* why() const { return _why; }
 
@@ -195,6 +216,8 @@ private:
   const char* _why = "-";
   uint32_t _lastMs = 0, _liftMs = 0, _stillSince = 0, _riseMs = 0;
   bool _rise = false, _wifiDone = false;
+  bool _refOk = false, _tiltWoke = false;   // 10.12.
+  float _refRoll = 0, _refPitch = 0;        // 10.12.
   uint16_t _count = 0, _wifiN = 0;
   float _aUp = 0, _vUp = 0, _hUp = 0, _vMax = 0, _vRise = 0, _aF = 0, _r2 = 0;
   volatile float _hMaxOut = 0;
