@@ -146,6 +146,12 @@ public:
   void setPathShift(uint8_t leg, uint8_t slot, float s0, float s1, float s2, float s3, float offRightM) { _lp.setShift(leg, slot, s0, s1, s2, s3, offRightM); }
   float lookAheadM = 1.5f;    // wall legs: aim at the set distance this far ahead
   float maxApproachDeg = 15.0f;
+  // 11.12. (log_105) K WALL: the arc (leg 8) ended ~5.6 m from the K wall and leg 9 (WallFollow sees 3 m) drove
+  // parallel to it. kwLeg = the K wall leg (index, 8 = leg 9; 255 = off): (1) the arc before it ends once the K wall
+  // line is seen (2 of 3 scans) after kwEndFrac of the arc with the nose within kwEndHeadDeg of it; (2) on the K wall leg a wall further than 3 m is taken from
+  // the LiDAR line (up to kwFarM, >= kwMinLenM long, foot within kwFootTolDeg); (3) approach up to kwApproachDeg.
+  uint8_t kwLeg = 8;
+  float kwEndFrac = 0.75f, kwEndHeadDeg = 20.0f, kwFarM = 8.0f, kwMinLenM = 3.0f, kwFootTolDeg = 20.0f, kwApproachDeg = 30.0f;
   float wallTolDeg = 20.0f;   // a wall line counts only if it runs within this of the leg direction
   float anchorGain = 0.05f;   // heading correction from the wall, per scan
   // 04.12. (logs 073 / 085 / 090): the gyro drifts 3-7 deg/min against the LiDAR heading while driving (0 standing). The
@@ -406,6 +412,8 @@ private:
   float _r2Front(const Sensors& s);
   bool _r2Board(const Sensors& s, float& d) const;
   bool _r2Step(const Sensors& s);   // true = leg 2 ended (safety end at the wall)
+  uint8_t _kwHits = 0;   // 11.12.
+  bool _kWallLine(const Sensors& s, float ry, float ref, int8_t side, float& d, float& wy) const;
   uint8_t _forced = 0;                // legs switched without their landmark (status / log)
   uint8_t _i = 0;
   float _speed = 0.2f, _off = 0, _eff = 0, _I = 0;

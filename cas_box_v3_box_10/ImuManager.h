@@ -82,6 +82,7 @@ private:
   // 19.11. (logs 043/046: the BNO055 stopped giving valid samples for 41-70 s, the rover stood): no valid sample
   // for 1.5 s -> the chip is started again (max every 5 s); the yaw goes on from its last value
   uint32_t _reinitMs = 0, _reinits = 0; bool _keepYaw = false; float _keepYawDeg = 0;
+  uint8_t _failStreak = 0;   // 11.12.: restarts since the last good sample (back-off)
   float _fusionYawDeg = 0;                      // sensor frame: heading clockwise
   float _pitchDeg = 0, _rollDeg = 0;            // vehicle frame (ISO 8855)
   bool _zeroSet = false;

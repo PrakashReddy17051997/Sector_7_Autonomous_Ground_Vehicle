@@ -58,8 +58,11 @@ void ImuManager::update() {
   if (!_sampleValid) {
     _bad++;   // keep the last good values
     // 19.11.: stuck invalid (reset by a knock / supply dip, I2C error) -> start the chip again, keep the yaw
-    if (_lastUpdateMs != 0 && now - _lastUpdateMs > 1500 && now - _reinitMs > 5000) {
-      _reinitMs = now; _reinits++;
+    // 11.12. (log_105: 70 s without a valid sample, a restart every 5 s slowed loop() - link 40 -> 110 ms):
+    // restarts that do not help come less often: 5, 10, 15 s, then every 15 s
+    const uint32_t gap = _failStreak >= 2 ? 15000u : (_failStreak == 1 ? 10000u : 5000u);
+    if (_lastUpdateMs != 0 && now - _lastUpdateMs > 1500 && now - _reinitMs > gap) {
+      _reinitMs = now; _reinits++; if (_failStreak < 255) _failStreak++;
       if (_zeroSet) { _keepYawDeg = yawDeg(); _keepYaw = true; }
       Serial.printf("[imu] no valid sample for %lu ms (status %u, error %u, mode %u) -> restart BNO055 (#%lu)\n",
                     (unsigned long)(now - _lastUpdateMs), health[4], health[5], health[8], (unsigned long)_reinits);
@@ -83,6 +86,7 @@ void ImuManager::update() {
   _rollDeg = -sensorPitch;   // right down = sensor pitch negative -> ISO roll positive
   for (uint8_t i = 0; i < 4; ++i) _cal[i] = (health[0] >> (6 - 2 * i)) & 3;
   _lastUpdateMs = now;
+  _failStreak = 0;                                   // 11.12.: a good sample - restarts back to every 5 s
 
   // v3: linear acceleration (0x28..0x2D) for the double tap + IMU recording; 01.12.: + gravity (0x2E..0x33) in the
   // same read (12 bytes) for LiftGuard / MotionUi, and the raw accelerometer (0x08..0x0D) for the jerk tap

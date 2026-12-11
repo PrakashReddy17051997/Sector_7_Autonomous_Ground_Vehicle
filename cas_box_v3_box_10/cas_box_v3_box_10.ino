@@ -262,7 +262,7 @@ void setup() {
   snprintf(boxPassword, sizeof(boxPassword), "CASbox%02d", BOX_ID);
   uint8_t channel = (BOX_ID % 2) ? 1 : 11;
 
-  hmi.setTitle(String("CAS Box ") + BOX_ID + " - fw 10.12f safe");   // 10.12.: the firmware shows in the page title
+  hmi.setTitle(String("CAS Box ") + BOX_ID + " - fw 11.12a K wall");   // 10.12.: the firmware shows in the page title
   // 10.12.: the phone kept the OLD /mission.js and /countdown.js of an earlier firmware (no drop-down after flashing):
   // every response from the box says "do not cache"
   DefaultHeaders::Instance().addHeader("Cache-Control", "no-store, max-age=0");

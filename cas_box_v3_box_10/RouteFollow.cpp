@@ -105,7 +105,7 @@ bool RouteFollow::start(const Sensors& s, const WallFollow& wf, uint8_t i, float
   _lpOkMs = 0;
   _speed = speed;
   _hasRun = true;
-  _eff = 0; _I = 0; _seen = _lostN = _foundN = _frN = 0; _lowN = 0; _pivoting = false; _yawDesInit = false; _climbN = 0; _climbUntil = 0; _hN = 0; _held = false; _r2Reset();   // 10.12.
+  _eff = 0; _I = 0; _seen = _lostN = _foundN = _frN = 0; _lowN = 0; _pivoting = false; _yawDesInit = false; _climbN = 0; _climbUntil = 0; _hN = 0; _held = false; _r2Reset(); _kwHits = 0;   // 10.12.
   _stuckN = 0; _backups = 0; _refMs = 0; _forced = 0;
   _wN = 0; _drift = 0; _pivotEndMs = 0;
   _stopAfter = singleLeg ? i : 255;
@@ -350,7 +350,7 @@ void RouteFollow::_jumpToLeg(const Sensors& s, uint8_t k, float qx, float qy, co
   snprintf(_endInfo, sizeof(_endInfo), "leg %u: %s", (unsigned)(_i + 1), why);
   _i = k;
   _loc.beginLeg(_i);
-  _eff = 0; _I = 0; _seen = _lostN = _foundN = _frN = 0; _lowN = 0; _pivoting = false; _yawDesInit = false; _hN = 0; _held = false; _r2Reset();   // 10.12.
+  _eff = 0; _I = 0; _seen = _lostN = _foundN = _frN = 0; _lowN = 0; _pivoting = false; _yawDesInit = false; _hN = 0; _held = false; _r2Reset(); _kwHits = 0;   // 10.12.
   _backups = 0; _stuckN = 0; _wN = 0; _vetoLogged = false; _climbN = 0; _climbUntil = 0;
   _peInit = false; _noTurnEff = -99; _gapDeviating = false; _gapRefOn = false; _gapLaneOn = false; _gapLastMs = 0;
   _curveLeg = -1; _curveDriveLeg = -1; _startTurn = false; _parkMs = 0;
@@ -523,7 +523,7 @@ void RouteFollow::_control(const Sensors& s) {
   _ctrlMs = now;
   if (!s.imuOk()) {                                         // no checked gyro sample for 0.5 s
     _l = _r = 0; _hc = 0; _pivoting = false; _why = WHY_STAND;
-    strlcpy(_msg, "IMU invalid - standing", sizeof(_msg));
+    strlcpy(_msg, "IMU lost - standing (check the IMU cable)", sizeof(_msg));   // 11.12. (log_105)
     return;
   }
   const float y = _wrap(s.yawNowDeg() + _off);              // live route yaw
@@ -679,7 +679,7 @@ void RouteFollow::_nextLeg(const Sensors& s, const char* how) {
   _lpAnchorSum = 0;
   _i++;
   _loc.beginLeg(_i);
-  _eff = 0; _I = 0; _seen = _lostN = _foundN = _frN = 0; _lowN = 0; _pivoting = false; _yawDesInit = false; _hN = 0; _held = false; _r2Reset();   // 10.12.
+  _eff = 0; _I = 0; _seen = _lostN = _foundN = _frN = 0; _lowN = 0; _pivoting = false; _yawDesInit = false; _hN = 0; _held = false; _r2Reset(); _kwHits = 0;   // 10.12.
   _backups = 0; _stuckN = 0; _wN = 0; _vetoLogged = false; _climbN = 0; _climbUntil = 0;
   _lmkBegin();
   _state = TURN;
@@ -964,11 +964,17 @@ void RouteFollow::_step(const Sensors& s, const WallFollow& wf) {
       uint8_t pts = 0;
       bool valid = _wallNow(s, wf, L.side, d, wy, rms, pts) && fabsf(_wrap(wy - L.ref)) < wallTolDeg;
       if (valid) valid = _wallFilter(d, wy);   // median of the last 5, single outliers (log_014: -2 -> -29 deg) dropped
+      // 11.12. (log_105): the K wall leg - WallFollow sees only 3 m; further away the long straight K wall line
+      // (LineFeat, up to kwFarM) gives the distance and direction, so the rover closes in instead of driving parallel
+      bool far = false;
+      if (L.kind == WALL && !valid && _i == kwLeg && _kWallLine(s, ry, L.ref, L.side, d, wy)) { valid = true; far = true; }
       float yawDes = L.ref;
       if (L.kind == WALL && valid) {
         // pure pursuit on the wall line: aim at the set distance lookAheadM ahead (+ = towards the wall)
-        const float app = _clamp(atan2f(d - L.dSet, lookAheadM) * RAD_TO_DEG, -maxApproachDeg, maxApproachDeg);
+        const float appMax = (_i == kwLeg) ? kwApproachDeg : maxApproachDeg;   // 11.12.: K wall leg 30 deg
+        const float app = _clamp(atan2f(d - L.dSet, lookAheadM) * RAD_TO_DEG, -appMax, appMax);
         yawDes = wy + (L.side < 0 ? app : -app);
+        if (far) snprintf(_msg, sizeof(_msg), "leg %u: K wall %.1f m away - closing in", (unsigned)(_i + 1), d);
         if (rms < 0.04f && pts >= 8) _off = _wrap(_off + _clamp(anchorGain * _wrap(L.ref - wy), -0.5f, 0.5f));
       } else if (L.kind == HOLD && L.gpsAssist && !L.gpsBlind && gpsGood(s)) {
         float e, n;
@@ -1036,6 +1042,19 @@ void RouteFollow::_step(const Sensors& s, const WallFollow& wf) {
       if ((imuCurveLegs >> _i) & 1u) {
         const float len = (_lpOn && _lp.leg() == _i) ? _lp.sEnd() : L.effort;
         if (_curveDist() >= len - 0.1f) _nextLeg(s, "IMU curve: taught length");
+        // 11.12. (log_105): the arc round the pole ends when the K wall is seen (the next leg's wall, long and
+        // straight, on its side) after kwEndFrac of the arc and the nose within kwEndHeadDeg of that wall - the arc
+        // alone ended ~5.6 m off the wall
+        else if (_i + 1 == kwLeg && _curveDist() >= kwEndFrac * len) {
+          const Leg& N = kRoute[_i + 1];
+          float kd = 0, kwy = 0;
+          const bool seen = fabsf(_wrap(N.ref - ry)) <= kwEndHeadDeg && _kWallLine(s, ry, N.ref, N.side, kd, kwy);   // turned round already
+          _kwHits = (uint8_t)(((_kwHits << 1) | (seen ? 1 : 0)) & 7);
+          if (((_kwHits & 1) + ((_kwHits >> 1) & 1) + ((_kwHits >> 2) & 1)) >= 2) {
+            Serial.printf("[route] leg %u: K wall seen %.1f m away after %.1f of %.1f m - arc ends\n", (unsigned)(_i + 1), kd, _curveDist(), len);
+            _nextLeg(s, "K wall seen");
+          }
+        }
         return;
       }
       // v3 (11.11., log_031): the LOCKED path localizer says the rover is clearly short of the taught path end ->
@@ -1818,4 +1837,22 @@ bool RouteFollow::_r2Step(const Sensors& s) {
     snprintf(_msg, sizeof(_msg), "leg 2: sign board %.2f m (keep %.2f)", _r2D, want);
   }
   return false;
+}
+
+// ---- 11.12. (log_105) K WALL LINE (see kwLeg in RouteFollow.h) ----------------------------------------------------------
+// the long straight wall of a WALL leg further away than WallFollow looks (3 m): LineFeat in the sector round where
+// the wall must be (foot = leg ref + 90 deg on the left, - 90 on the right, as seen from the nose now), >= kwMinLenM
+// long, up to kwFarM. Out: d (m) and the wall direction (route yaw). Offline on logs 085-105 (leg 8): seen from
+// 4.7-7.8 m, foot within 3-17 deg of the expected.
+bool RouteFollow::_kWallLine(const Sensors& s, float ry, float ref, int8_t side, float& d, float& wy) const {
+  uint16_t sc[Sensors::kLidarPoints];
+  for (uint8_t k = 0; k < Sensors::kLidarPoints; k++) sc[k] = s.lidarCm(k);
+  const float fe = _wrap(ref + (side < 0 ? 90.0f : -90.0f) - ry);   // expected foot, deg CCW from the nose
+  LineFeat::Cfg c; c.centerDeg = fe; c.halfDeg = 45; c.footExp = fe; c.footTol = kwFootTolDeg;
+  c.rMin = 0.3f; c.rMax = kwFarM; c.minLen = kwMinLenM; c.minPts = 8;
+  const LineFeat::Line Lw = LineFeat::extract(sc, c);
+  if (!Lw.ok) return false;
+  d = Lw.d;
+  wy = _wrap(ry + Lw.foot + (side < 0 ? -90.0f : 90.0f));   // wall direction: foot turned back by 90 deg
+  return true;
 }
