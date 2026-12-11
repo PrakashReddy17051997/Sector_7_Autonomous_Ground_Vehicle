@@ -105,7 +105,7 @@ bool RouteFollow::start(const Sensors& s, const WallFollow& wf, uint8_t i, float
   _lpOkMs = 0;
   _speed = speed;
   _hasRun = true;
-  _eff = 0; _I = 0; _seen = _lostN = _foundN = _frN = 0; _lowN = 0; _pivoting = false; _yawDesInit = false; _climbN = 0; _climbUntil = 0; _hN = 0; _held = false; _r2Reset(); _kwHits = 0;   // 10.12.
+  _eff = 0; _I = 0; _seen = _lostN = _foundN = _frN = 0; _lowN = 0; _pivoting = false; _yawDesInit = false; _climbN = 0; _climbUntil = 0; _hN = 0; _held = false; _r2Reset(); _kwHits = 0; _lpBaseMode = 0; _lpBaseN = 0; _lpBaseSum = 0;   // 10.12. / 11.12.
   _stuckN = 0; _backups = 0; _refMs = 0; _forced = 0;
   _wN = 0; _drift = 0; _pivotEndMs = 0;
   _stopAfter = singleLeg ? i : 255;
@@ -350,7 +350,7 @@ void RouteFollow::_jumpToLeg(const Sensors& s, uint8_t k, float qx, float qy, co
   snprintf(_endInfo, sizeof(_endInfo), "leg %u: %s", (unsigned)(_i + 1), why);
   _i = k;
   _loc.beginLeg(_i);
-  _eff = 0; _I = 0; _seen = _lostN = _foundN = _frN = 0; _lowN = 0; _pivoting = false; _yawDesInit = false; _hN = 0; _held = false; _r2Reset(); _kwHits = 0;   // 10.12.
+  _eff = 0; _I = 0; _seen = _lostN = _foundN = _frN = 0; _lowN = 0; _pivoting = false; _yawDesInit = false; _hN = 0; _held = false; _r2Reset(); _kwHits = 0; _lpBaseMode = 0; _lpBaseN = 0; _lpBaseSum = 0;   // 10.12. / 11.12.
   _backups = 0; _stuckN = 0; _wN = 0; _vetoLogged = false; _climbN = 0; _climbUntil = 0;
   _peInit = false; _noTurnEff = -99; _gapDeviating = false; _gapRefOn = false; _gapLaneOn = false; _gapLastMs = 0;
   _curveLeg = -1; _curveDriveLeg = -1; _startTurn = false; _parkMs = 0;
@@ -679,7 +679,7 @@ void RouteFollow::_nextLeg(const Sensors& s, const char* how) {
   _lpAnchorSum = 0;
   _i++;
   _loc.beginLeg(_i);
-  _eff = 0; _I = 0; _seen = _lostN = _foundN = _frN = 0; _lowN = 0; _pivoting = false; _yawDesInit = false; _hN = 0; _held = false; _r2Reset(); _kwHits = 0;   // 10.12.
+  _eff = 0; _I = 0; _seen = _lostN = _foundN = _frN = 0; _lowN = 0; _pivoting = false; _yawDesInit = false; _hN = 0; _held = false; _r2Reset(); _kwHits = 0; _lpBaseMode = 0; _lpBaseN = 0; _lpBaseSum = 0;   // 10.12. / 11.12.
   _backups = 0; _stuckN = 0; _wN = 0; _vetoLogged = false; _climbN = 0; _climbUntil = 0;
   _lmkBegin();
   _state = TURN;
@@ -714,11 +714,37 @@ void RouteFollow::_step(const Sensors& s, const WallFollow& wf) {
     _lpEffAcc = 0;
     if (_lp.ok()) _lpOkMs = now;
     // 04.12.: LiDAR heading anchor (see lpAnchor): route yaw = leg ref + heading in the leg frame (start-align convention)
-    if (lpAnchor && _state == DRIVE && _lp.ok() && _lp.leg() == _i && _lp.score() >= lpAnchorScore &&
+    // 11.12. (logs 105 / 107: score >= 0.8 only 7-31 % of legs 2 / 5 -> the gyro drift was hardly corrected): GRADED -
+    // weight 0 at lpAnchorMinScore rising to 1 at lpAnchorScore; gain and step limit scale with it
+    _lpHeadErr = NAN;
+    if (lpAnchor && _state == DRIVE && _lp.ok() && _lp.leg() == _i && _lp.score() >= 0.5f &&
         fabsf(s.pitchDeg() - _pitchStart) < 5.0f && !((imuCurveLegs >> _i) & 1u)) {
-      const float err = _wrap(L.ref + _lp.th() * RAD_TO_DEG - routeYaw(s));
-      if (fabsf(err) < lpAnchorMaxDeg) {
-        const float d = _clamp(lpAnchorGain * err, -lpAnchorStepDeg, lpAnchorStepDeg);
+      // 11.12.: the leg frame's direction. ref + heading-in-frame holds only where the leg frame was started on the
+      // leg ref (legs 1, 5, 6: 1-2 deg); after a frame hand-over the frame is the taught one (leg 2: ~85 deg off, so
+      // the anchor never acted there). First lpBaseScans good scans of the leg (score >= lpAnchorScore): frame
+      // direction = route yaw - heading in the frame; within lpAnchorMaxDeg of ref -> ref (absolute, as before), else
+      // that learned direction (holds the heading against gyro drift for the rest of the leg).
+      const float ry0 = routeYaw(s), th0 = _lp.th() * RAD_TO_DEG;
+      if (_lpBaseMode == 0 && !lpLearnFrame) _lpBaseMode = 1;   // off: the leg ref, as before (replays: learning can lock in a gyro error)
+      if (_lpBaseMode == 0) {
+        if (_lp.score() >= lpAnchorScore) {
+          const float b = _wrap(ry0 - th0);
+          if (_lpBaseN == 0) _lpBase0 = b;
+          _lpBaseSum += _wrap(b - _lpBase0); _lpBaseN++;
+          if (_lpBaseN >= lpBaseScans) {
+            const float mean = _wrap(_lpBase0 + _lpBaseSum / _lpBaseN);
+            if (fabsf(_wrap(L.ref - mean)) < lpAnchorMaxDeg) { _lpBaseMode = 1; _lpBase = L.ref; }
+            else { _lpBaseMode = 2; _lpBase = mean; }
+            Serial.printf("[route] leg %u: LiDAR anchor frame %s %.1f deg (ref %.1f)\n", (unsigned)(_i + 1),
+                          _lpBaseMode == 1 ? "= ref" : "learned", _lpBase, L.ref);
+          }
+        }
+      }
+      const float err = _wrap((_lpBaseMode == 2 ? _lpBase : L.ref) + th0 - ry0);
+      _lpHeadErr = err;                                // (shown / logged from score 0.5 on, applied as below)
+      const float w = _lpBaseMode == 0 ? 0.0f : _clamp((_lp.score() - lpAnchorMinScore) / fmaxf(lpAnchorScore - lpAnchorMinScore, 0.01f), 0.0f, 1.0f);
+      if (fabsf(err) < lpAnchorMaxDeg && w > 0) {
+        const float d = _clamp(w * lpAnchorGain * err, -w * lpAnchorStepDeg, w * lpAnchorStepDeg);
         _off = _wrap(_off + d); _lpAnchorSum += d;
       }
     }
@@ -975,7 +1001,10 @@ void RouteFollow::_step(const Sensors& s, const WallFollow& wf) {
         const float app = _clamp(atan2f(d - L.dSet, lookAheadM) * RAD_TO_DEG, -appMax, appMax);
         yawDes = wy + (L.side < 0 ? app : -app);
         if (far) snprintf(_msg, sizeof(_msg), "leg %u: K wall %.1f m away - closing in", (unsigned)(_i + 1), d);
-        if (rms < 0.04f && pts >= 8) _off = _wrap(_off + _clamp(anchorGain * _wrap(L.ref - wy), -0.5f, 0.5f));
+        if (rms < 0.04f && pts >= 8 && !far) {
+          const float dw = _clamp(anchorGain * _wrap(L.ref - wy), -0.5f, 0.5f);
+          _off = _wrap(_off + dw); if (_lpBaseMode == 2) _lpBase = _wrap(_lpBase + dw);   // 11.12.: keep the LiDAR base in step
+        }
       } else if (L.kind == HOLD && L.gpsAssist && !L.gpsBlind && gpsGood(s)) {
         float e, n;
         enu(s.lat(), s.lon(), L.lat, L.lon, e, n);
@@ -1158,7 +1187,10 @@ bool RouteFollow::_lmkDrive(const Sensors& s, float ry, float v, bool endOnly) {
   // the locked localizer at the end of the taught path ends a landmark leg too (like the path legs)
   if (!o.done && lpOk && _lp.atEnd() && _lp.score() >= minPathScore && _eff >= pathEndMinFrac * L.effort) { o.done = true; o.why = "path end"; }   // 10.12.: good match now (log_101)
   // heading anchor (removes gyro drift): at most 0.5 deg per scan, like the wall legs
-  if (o.dOff != 0) _off = _wrap(_off + _clamp(o.dOff, -0.5f, 0.5f));
+  if (o.dOff != 0) {
+    const float dl = _clamp(o.dOff, -0.5f, 0.5f);
+    _off = _wrap(_off + dl); if (_lpBaseMode == 2) _lpBase = _wrap(_lpBase + dl);   // 11.12.: keep the LiDAR base in step
+  }
   if (o.done) {
     // a distance end only counts when the locked localizer agrees (same rule as the path legs); a STOP wall
     // ("end wall reached") is physically there and always ends the leg

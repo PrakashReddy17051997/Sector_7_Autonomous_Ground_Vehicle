@@ -174,6 +174,10 @@ public:
   float lmkPathOnScore = 0.6f, lmkPathOffScore = 0.45f;
   bool lpAnchor = true;
   float lpAnchorScore = 0.8f, lpAnchorGain = 0.05f, lpAnchorStepDeg = 0.3f, lpAnchorMaxDeg = 15.0f;
+  float lpAnchorMinScore = 0.55f;
+  bool lpLearnFrame = false;        // 11.12.: learn the leg frame direction (legs 2-4) - OFF: replays 105 locked in 31 deg
+  uint8_t lpBaseScans = 8;          // 11.12.: good scans to fix the leg frame direction for the anchor   // 11.12.: graded anchor - from this score on, full strength at lpAnchorScore
+  float lpHeadErr() const { return _lpHeadErr; }   // 11.12.: last LiDAR - gyro heading difference (deg, NAN = none)
   float lpAnchorSum() const { return _lpAnchorSum; }   // total correction on this leg (deg, for the log / replay)
   float avoidEnterM = 0.70f;  // corridor ahead shorter -> obstacle handling
   float avoidFreeM = 1.20f;
@@ -482,7 +486,8 @@ private:
   uint8_t _endCode = 0;   // 04.12.: see lastEndCode()
   bool _lmkPathNow = false;
   float _pathYawHeld = 0, _carryEff0 = 0; bool _pathYawOk = false;   // 10.12.: lmkCarry   // 05.12.: landmark leg steered on the taught path right now (lmkPathOverLegs)
-  float _lpAnchorSum = 0;   // 04.12.: LiDAR heading anchor, sum on this leg
+  float _lpAnchorSum = 0, _lpHeadErr = NAN;
+  uint8_t _lpBaseMode = 0, _lpBaseN = 0; float _lpBase = 0, _lpBase0 = 0, _lpBaseSum = 0;   // 11.12.: anchor frame per leg   // 04.12.: LiDAR heading anchor, sum on this leg
   float _ctrlErr = 0;
   // wall reading filter (median of 5)
   float _wyBuf[5], _dBuf[5];

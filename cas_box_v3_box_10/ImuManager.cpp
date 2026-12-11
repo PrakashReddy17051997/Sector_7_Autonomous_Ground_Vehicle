@@ -18,6 +18,31 @@ static bool readBno(uint8_t reg, uint8_t* data, uint8_t length) {
   return true;
 }
 
+// 11.12. (logs 105 / 107: the BNO055 gave no valid sample for 30-70 s, restarts kept failing): I2C BUS RECOVERY -
+// if SDA is held low (a slave stopped mid-byte, e.g. after a supply dip or a clock-stretch timeout), clock SCL up to
+// 9 times until SDA is released, send a STOP, then start the bus again. Pins as Sensors::begin (SDA 21, SCL 22).
+void ImuManager::_busRecover() {
+  const int sda = 21, scl = 22;
+  Wire.end();
+  pinMode(sda, INPUT_PULLUP);
+  pinMode(scl, OUTPUT_OPEN_DRAIN);
+  digitalWrite(scl, HIGH);
+  delayMicroseconds(10);
+  uint8_t n = 0;
+  while (digitalRead(sda) == LOW && n < 9) {
+    digitalWrite(scl, LOW); delayMicroseconds(10);
+    digitalWrite(scl, HIGH); delayMicroseconds(10);
+    n++;
+  }
+  // STOP: SDA low -> high while SCL is high
+  pinMode(sda, OUTPUT_OPEN_DRAIN);
+  digitalWrite(sda, LOW); delayMicroseconds(10);
+  digitalWrite(scl, HIGH); delayMicroseconds(10);
+  digitalWrite(sda, HIGH); delayMicroseconds(10);
+  Wire.begin(sda, scl);
+  Serial.printf("[imu] I2C bus recovery: %u clock pulses, SDA %s\n", (unsigned)n, digitalRead(sda) ? "free" : "STILL LOW");
+}
+
 // Wraps an angle to -180..180 degrees.
 static float wrap180(float a) {
   a = fmodf(a + 180.0f, 360.0f);
@@ -66,6 +91,7 @@ void ImuManager::update() {
       if (_zeroSet) { _keepYawDeg = yawDeg(); _keepYaw = true; }
       Serial.printf("[imu] no valid sample for %lu ms (status %u, error %u, mode %u) -> restart BNO055 (#%lu)\n",
                     (unsigned long)(now - _lastUpdateMs), health[4], health[5], health[8], (unsigned long)_reinits);
+      _busRecover();                                   // 11.12.: a slave holding SDA low blocks every restart (log_105: 70 s)
       if (bno.begin(OPERATION_MODE_IMUPLUS)) { bno.setExtCrystalUse(true); _zeroSet = false; }
     }
     return;
