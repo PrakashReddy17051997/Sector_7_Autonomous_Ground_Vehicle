@@ -1195,7 +1195,12 @@ bool RouteFollow::_lmkDrive(const Sensors& s, float ry, float v, bool endOnly) {
     // a distance end only counts when the locked localizer agrees (same rule as the path legs); a STOP wall
     // ("end wall reached") is physically there and always ends the leg
     const bool distEnd = strcmp(o.why, "end wall reached") != 0;
-    if (!(distEnd && lpOk && _lp.s() < lpEndAgreeFrac * _lp.sEnd() - 0.5f)) { _nextLeg(s, o.why); return true; }
+    // 11.12. (logs 107 / 108: wheel slip, leg 2 effort 41.8 / 33.5 -> "distance end" with the localizer at 29.4 of 33.5 m
+    // (score 0.65), 3.7 m before the end wall - leg 3 then began 3.6 m before its taught path, the localizer jumped to the
+    // end of it and leg 3 ended early): with a good match NOW the localizer must be within lmkEndAgreeM of the end
+    const bool lpShort = lpOk && ((_lp.s() < lpEndAgreeFrac * _lp.sEnd() - 0.5f) ||
+                                  (_lp.score() >= minPathScore && _lp.s() < _lp.sEnd() - lmkEndAgreeM));
+    if (!(distEnd && lpShort)) { _nextLeg(s, o.why); return true; }
     o.hold = true; o.why = "table end, localizer: not yet"; _lmkWhy = o.why;
   }
   // last resort: far beyond the taught distance and still no end -> next leg (no endless drive)

@@ -252,7 +252,8 @@ public:
   float startDoneDeg = 15.0f;         // start turn: this close to the leg direction after a check = drive
   uint32_t startTurnTimeoutMs = 150000;   // start turn: give up (PAUSE, turn by hand) after this (log_031: ~5 deg per shift)
   // a locked path localizer must agree that the leg is (nearly) done: s >= lpEndAgreeFrac * sEnd - 0.5 m (log_031)
-  float lpEndAgreeFrac = 0.85f;         // start alignment: turn steps (<= 90 deg each) + LiDAR re-checks
+  float lpEndAgreeFrac = 0.85f;
+  float lmkEndAgreeM = 1.0f;            // 11.12.: landmark leg distance end: good match -> within this of the path end         // start alignment: turn steps (<= 90 deg each) + LiDAR re-checks
   bool tacticActive() const { return active() && _pivoting; }   // -> fast turn ramp in MotorShaper
   bool wheelRamp() const { return (tacticActive() && _tk == TK_KTURN) || (_state == AVOID && _avPhase == 41); }   // v6: backward curve too   // -> MotorShaper ramps each WHEEL (keeps the curve)
   const char* tacticMsg() const { return _tacMsg; }
