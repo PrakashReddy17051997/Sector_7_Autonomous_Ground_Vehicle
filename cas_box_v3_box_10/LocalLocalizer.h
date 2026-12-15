@@ -29,6 +29,14 @@ public:
   float kSpeed = 1.0f;          // m/s per forward command (LiDAR-measured, log_012)
   float accept = 0.35f, acceptReloc = 0.45f;
   float relocOffM = 1.0f;       // further off the taught path -> relocate onto it (v4: RouteFollow widens it during a detour)
+  // 15.12. (log_114): the relocation may not overrule the gyro. At the leg 3 start the K-turn backed the rover 1.1 m off
+  // the path while the scan still matched at 0.92; the off-path relocation (candidates only along the path direction)
+  // took a 0.58 pose turned 86 deg, the rover believed it had turned right and drove straight into the wall. Leg 2 had the
+  // same 15-26 deg jumps with a steady gyro. Now: off the path alone does not relocate while this scan matches >= relocKeepScore,
+  // and while the pose matched >= relocTrustScore in the last relocTrustScans scans, a relocated pose is taken only within
+  // relocMaxDthDeg of the gyro-carried heading (a pose that was lost for longer may still be turned back: logs 109 / 113).
+  float relocKeepScore = 0.7f, relocTrustScore = 0.8f, relocMaxDthDeg = 20.0f;
+  uint8_t relocTrustScans = 8;
   // 05.12. (logs 087 / 089 / 092): the IMU pitch often reads 4-7 deg off on flat ground ("tilted" vs the start pitch),
   // which switched the scan match off for 40-60 s (092: end of leg 1 on dead reckoning -> turned at the wrong place).
   // Tilted now still matches, but takes the result only with score >= tiltAccept (a real ramp gives the LiDAR ground
@@ -130,7 +138,8 @@ private:
   float _sh[kShiftLegs][2][5] = {};   // per leg, per window: s0, s1, s2, s3, off
   bool _ok = false, _first = true, _atEnd = false;
   uint8_t _lost = 0;
-  uint8_t _relocWait = 0;       // 25.11.: scans until the next lost-search may run (see _relocate)
+  uint8_t _relocWait = 0;
+  uint8_t _goodAge = 255;        // 15.12.: scans since the last match >= relocTrustScore       // 25.11.: scans until the next lost-search may run (see _relocate)
   static const uint8_t kRelocEvery = 4, kRelocTop = 3;
   uint16_t _hist[4][kN];        // last 4 scans (still detection over 1 s)
   uint8_t _histN = 0, _histI = 0;

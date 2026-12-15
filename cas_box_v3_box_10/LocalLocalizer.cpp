@@ -85,6 +85,7 @@ void LocalLocalizer::begin(uint8_t leg) {
   _histN = 0;
   _histI = 0;
   _relocWait = 0;
+  _goodAge = 255;
   _buildWp();
 }
 
@@ -324,7 +325,8 @@ void LocalLocalizer::_relocate(const float* px, const float* py, int n) {
                             pri[k].x, pri[k].y, pri[k].th, 0.3f, 0.3f);
     if (b2.sc > best.sc) best = b2;
   }
-  if (best.sc > acceptReloc) {
+  const bool trusted = _goodAge <= relocTrustScans;   // 15.12.: gyro gate while the pose was matched well just now
+  if (best.sc > acceptReloc && (!trusted || fabsf(wrapPi(best.th - _th)) <= relocMaxDthDeg * kDeg)) {
     _x = best.x; _y = best.y; _th = best.th;
     _ok = true;
     _score = best.sc;
@@ -399,13 +401,14 @@ void LocalLocalizer::step(const uint16_t* scanCm, float dyawRad, float effDelta,
   if (n >= 12) {
     const float kx = _x, ky = _y, kth = _th;
     _match(px, py, n, _first);
+    if (_score >= relocTrustScore) _goodAge = 0; else if (_goodAge < 255) _goodAge++;   // 15.12.
     if (tilted && _score < tiltAccept) { _x = kx; _y = ky; _th = kth; _ok = false; _score = 0; }   // 05.12.
     if (!tilted) {
       const uint16_t keep = _pi;
       _project();
       const float offNow = _off;
       _pi = keep;
-      if ((_lost >= 8 || offNow > relocOffM) && n >= 20) _relocate(px, py, n);
+      if ((_lost >= 8 || (offNow > relocOffM && _score < relocKeepScore)) && n >= 20) _relocate(px, py, n);   // 15.12.
     }
   }
   _project();
