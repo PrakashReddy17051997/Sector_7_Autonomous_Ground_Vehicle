@@ -262,7 +262,7 @@ void setup() {
   snprintf(boxPassword, sizeof(boxPassword), "CASbox%02d", BOX_ID);
   uint8_t channel = (BOX_ID % 2) ? 1 : 11;
 
-  hmi.setTitle(String("CAS Box ") + BOX_ID + " - fw 15.12a reloc gate");   // 10.12.: the firmware shows in the page title
+  hmi.setTitle(String("CAS Box ") + BOX_ID + " - fw 15.12b leg2 v5");   // 10.12.: the firmware shows in the page title
   // 10.12.: the phone kept the OLD /mission.js and /countdown.js of an earlier firmware (no drop-down after flashing):
   // every response from the box says "do not cache"
   DefaultHeaders::Instance().addHeader("Cache-Control", "no-store, max-age=0");
@@ -321,7 +321,13 @@ void setup() {
   //  leg 2 ramp 2: sign board -> 0.9 m right from the wall ahead at 10.5 m (s 26.2) to 7 m (s 29.7, ramp start)
   //  leg 5: ice piles on the left 7-11 m (log_103) -> 0.3 m right from 5 m (full at 7 m) to the leg end
   // (11.12., log_107: the 0.5 m right shift after ramp 1 pushed the rover onto the right edge there - removed)
-  mission.route.setPathShift(1, 1, 26.2f, 29.7f, 999.0f, 999.0f, 0.90f);
+  // 15.12. (log_114: leg 2 drifted ~1 m left from its start into the bushes): LEG 2 = v5 (prakash_v5_imu_curve 047cbb0) -
+  // landmark steering, the taught path steers only at score >= 0.7 (off below 0.5), no carried path heading, no ramp 2 path
+  // shift, no sign board steering. Kept from v6 (they only END the leg): the 3 m STOP wall also while the path steers, the
+  // 2.8 m wall safety end (log_104 crash), the distance end only with a map match within 1 m (log_108).
+  mission.route.lmkPathOnScore = 0.7f; mission.route.lmkPathOffScore = 0.5f;
+  mission.route.lmkCarryOn = false;
+  mission.route.r2BoardKeep = false;
   mission.route.setPathShift(4, 0, 5.0f, 7.0f, 999.0f, 999.0f, 0.30f);
   mission.route.lidarRearCm = LIDAR_REAR_CM;
   if (OPEN_SEA_LEG) mission.route.setLandmarkLeg(OPEN_SEA_LEG - 1, kOpenSea, LMK_COUNT(kOpenSea));

@@ -1864,7 +1864,7 @@ bool RouteFollow::_r2Step(const Sensors& s) {
   }
   // board in view (not too close to the wall): keep the right side r2GapM from it
   float d = 0;
-  const bool seen = F <= r2BoardFromM && F >= r2BoardToM && _r2Board(s, d);
+  const bool seen = r2BoardKeep && F <= r2BoardFromM && F >= r2BoardToM && _r2Board(s, d);
   _r2Hits = (uint8_t)(((_r2Hits << 1) | (seen ? 1 : 0)) & 7);
   if (seen) _r2D = (_r2D > 0) ? 0.5f * (_r2D + d) : d;
   if (seen && (((_r2Hits & 1) + ((_r2Hits >> 1) & 1) + ((_r2Hits >> 2) & 1)) >= 2)) {
