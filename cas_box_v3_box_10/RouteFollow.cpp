@@ -710,6 +710,8 @@ void RouteFollow::_step(const Sensors& s, const WallFollow& wf) {
     for (uint8_t k = 0; k < Sensors::kLidarPoints; k++) _scan[k] = s.lidarCm(k);
     const float dy = _wrap(s.yawDeg() - _lpYawPrev) * DEG_TO_RAD;
     _lpYawPrev = s.yawDeg();
+    // 17.12. HYBRID: legs 1-5 (before ramp 3) as v5 f17d742 - no LiDAR match while tilted; from leg 6 (ramp 3) latest: 0.7
+    _lp.tiltAccept = (_i < hybridLeg) ? 2.0f : 0.7f;
     _lp.step(_scan, dy, _lpEffAcc, fabsf(s.pitchDeg() - _pitchStart) >= 5.0f);   // 26.11.: start level (log_057)
     _lpEffAcc = 0;
     if (_lp.ok()) _lpOkMs = now;
@@ -717,7 +719,8 @@ void RouteFollow::_step(const Sensors& s, const WallFollow& wf) {
     // 11.12. (logs 105 / 107: score >= 0.8 only 7-31 % of legs 2 / 5 -> the gyro drift was hardly corrected): GRADED -
     // weight 0 at lpAnchorMinScore rising to 1 at lpAnchorScore; gain and step limit scale with it
     _lpHeadErr = NAN;
-    if (lpAnchor && _state == DRIVE && _lp.ok() && _lp.leg() == _i && _lp.score() >= 0.5f &&
+    if (lpAnchor && _i >= hybridLeg && _state == DRIVE && _lp.ok()   // 17.12. HYBRID: LiDAR heading anchor from ramp 3 on (v5 had none)
+        && _lp.leg() == _i && _lp.score() >= 0.5f &&
         fabsf(s.pitchDeg() - _pitchStart) < 5.0f && !((imuCurveLegs >> _i) & 1u)) {
       // 11.12.: the leg frame's direction. ref + heading-in-frame holds only where the leg frame was started on the
       // leg ref (legs 1, 5, 6: 1-2 deg); after a frame hand-over the frame is the taught one (leg 2: ~85 deg off, so
@@ -790,7 +793,7 @@ void RouteFollow::_step(const Sensors& s, const WallFollow& wf) {
     _hFront[_hI] = fr; _hRear[_hI] = rr; _hYaw[_hI] = s.yawDeg(); _hEff[_hI] = _eff;
     const uint8_t oldest = (_hI + 1) % 6;
     _hI = oldest; if (_hN < 6) _hN++;
-    bool decide = heldOn && _hN >= 6 && s.lidarOk();
+    bool decide = heldOn && _i >= hybridLeg && _hN >= 6 && s.lidarOk();   // 17.12. HYBRID: HELD push from ramp 3 on; legs 1-5 v5 boost (max 0.05)
     float fMin = 1e9f, fMax = 0, rMin = 1e9f, rMax = 0; bool rAll = true;
     for (uint8_t q = 0; q < 6 && decide; q++) {
       if (_hFront[q] <= 0) { decide = false; break; }                 // nothing straight ahead in 5 m: cannot decide

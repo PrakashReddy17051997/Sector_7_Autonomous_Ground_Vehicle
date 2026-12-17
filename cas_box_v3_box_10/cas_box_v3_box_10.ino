@@ -262,7 +262,7 @@ void setup() {
   snprintf(boxPassword, sizeof(boxPassword), "CASbox%02d", BOX_ID);
   uint8_t channel = (BOX_ID % 2) ? 1 : 11;
 
-  hmi.setTitle(String("CAS Box ") + BOX_ID + " - fw 15.12b leg2 v5");   // 10.12.: the firmware shows in the page title
+  hmi.setTitle(String("CAS Box ") + BOX_ID + " - fw 17.12a hybrid v5");   // 10.12.: the firmware shows in the page title
   // 10.12.: the phone kept the OLD /mission.js and /countdown.js of an earlier firmware (no drop-down after flashing):
   // every response from the box says "do not cache"
   DefaultHeaders::Instance().addHeader("Cache-Control", "no-store, max-age=0");
@@ -328,7 +328,11 @@ void setup() {
   mission.route.lmkPathOnScore = 0.7f; mission.route.lmkPathOffScore = 0.5f;
   mission.route.lmkCarryOn = false;
   mission.route.r2BoardKeep = false;
-  mission.route.setPathShift(4, 0, 5.0f, 7.0f, 999.0f, 999.0f, 0.30f);
+  // 17.12. HYBRID (v5 f17d742 up to ramp 3, latest from ramp 3 = leg 6): leg 2 on landmarks only (no taught-path steering;
+  // the two score lines above then have no effect - set lmkPathOverLegs back to (1u << 1) for the 15.12b leg 2), no leg 5
+  // ice-pile shift. hybridLeg (RouteFollow.h) gates tilt match, LiDAR anchor and HELD push. Kept: 2.8 m wall safety end.
+  mission.route.lmkPathOverLegs = 0;
+  // mission.route.setPathShift(4, 0, 5.0f, 7.0f, 999.0f, 999.0f, 0.30f);
   mission.route.lidarRearCm = LIDAR_REAR_CM;
   if (OPEN_SEA_LEG) mission.route.setLandmarkLeg(OPEN_SEA_LEG - 1, kOpenSea, LMK_COUNT(kOpenSea));
   mission.needHeartbeat = !MISSION_QUIET;   // phone off -> the mission must run without the page heartbeat

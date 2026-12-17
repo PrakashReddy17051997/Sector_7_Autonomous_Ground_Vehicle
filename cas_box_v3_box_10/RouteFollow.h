@@ -140,6 +140,9 @@ public:
   uint8_t r2Leg = 1;                                   // leg index (1 = leg 2), 255 = off
   float r2MinEffFrac = 0.6f, r2EndM = 2.8f;
   float r2BoardFromM = 6.5f, r2BoardToM = 4.0f, r2GapM = 0.40f, r2GainDegPerM = 25.0f, r2MaxDeg = 12.0f;
+  // 17.12. HYBRID: legs with index < hybridLeg drive the v5 control logic (f17d742): no LiDAR match while tilted, no LiDAR
+  // heading anchor, no HELD push (old 0.05 boost). From hybridLeg on (5 = leg 6 = ramp 3) the latest logic. 0 = latest everywhere.
+  uint8_t hybridLeg = 5;
   bool r2BoardKeep = true;   // 15.12.: false = no sign board steering (v5 leg 2); the safety end at the wall stays
   float r2BoardD() const { return _r2D; }              // last board distance (LiDAR centre, m), 0 = not seen
   float r2Err() const { return _r2Err; }               // heading bend of this step (deg, - = right)
